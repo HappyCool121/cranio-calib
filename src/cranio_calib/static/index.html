@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CranioCalib — Local Craniofacial Anthropometry & 96-Metric Calibration Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">CC</div>
+      <div>
+        <h1>CranioCalib Studio</h1>
+        <p class="subtitle">Local CV Anthropometry (MediaPipe 478+Iris · BiSeNet 19-Class) &amp; Monotonic 96-Metric Calibration</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div id="modelStatusBadge" class="status-pill">Checking local models…</div>
+      <button id="btnLoadDemo" class="btn btn-secondary" type="button">Load IRB-Safe Demo Subject</button>
+      <button id="btnExportMd" class="btn btn-ghost" type="button" disabled>Export Report (.md)</button>
+      <button id="btnExportJson" class="btn btn-ghost" type="button" disabled>Export JSON</button>
+    </div>
+  </header>
+
+  <section class="control-strip">
+    <form id="analyzeForm" class="upload-controls">
+      <label class="file-field">
+        <span class="field-label">1. Neutral Front View (Required)</span>
+        <input type="file" id="frontInput" accept="image/*" />
+      </label>
+      <label class="file-field">
+        <span class="field-label">2. Lateral Side Profile (Optional)</span>
+        <input type="file" id="sideInput" accept="image/*" />
+      </label>
+      <label class="file-field">
+        <span class="field-label">Rubric Norm Profile</span>
+        <select id="rubricSelect"></select>
+      </label>
+      <label class="file-field compact">
+        <span class="field-label">Custom YAML/JSON</span>
+        <input type="file" id="customRubricInput" accept=".yaml,.yml,.json" />
+      </label>
+      <div class="action-group">
+        <button id="btnAnalyze" class="btn btn-primary" type="submit">Run Local CV Analysis</button>
+        <button id="btnRunVlm" class="btn btn-accent" type="button" disabled title="Run optional 100% offline Apple MLX VLM pass on soft-tissue metrics">Run Offline MLX VLM</button>
+      </div>
+    </form>
+  </section>
+
+  <div id="alertBanner" class="alert-banner hidden"></div>
+
+  <main class="workspace">
+    <!-- Left Column: Dual Interactive Landmark Canvases -->
+    <section class="panel canvas-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Anthropometric Landmark Workbench</h2>
+          <p class="hint">Drag any landmark dot to refine cephalometric placement · Shift+Click a dot to toggle <code>[OCCLUDED]</code> (Rule 4).</p>
+        </div>
+        <div class="canvas-toolbar">
+          <div class="segmented">
+            <button id="modeInteractive" class="seg-btn active" type="button">Interactive Editor</button>
+            <button id="modeOverlay" class="seg-btn" type="button">Clinical Overlay</button>
+          </div>
+          <button id="btnResetLandmarks" class="btn btn-ghost btn-sm" type="button" disabled>Reset Landmarks</button>
+        </div>
+      </div>
+
+      <div class="dual-views">
+        <div class="view-card">
+          <div class="view-card-header">
+            <span>Front View (478 Mesh + Iris Scale + Hair/Neck/Ear Masks)</span>
+            <span id="frontCoordHud" class="coord-hud">—</span>
+          </div>
+          <div class="canvas-stage" id="frontStage">
+            <div class="empty-stage" id="frontEmpty">Upload Front View or click <strong>Load IRB-Safe Demo Subject</strong></div>
+            <canvas id="frontCanvas" class="hidden"></canvas>
+            <img id="frontOverlayImg" class="overlay-img hidden" alt="Front clinical overlay" />
+          </div>
+        </div>
+
+        <div class="view-card">
+          <div class="view-card-header">
+            <span>Side Profile (Cephalometric Ridge &amp; Frankfort Plane)</span>
+            <span id="sideCoordHud" class="coord-hud">—</span>
+          </div>
+          <div class="canvas-stage" id="sideStage">
+            <div class="empty-stage" id="sideEmpty">No Side Profile loaded (Rule 4 neutral fallback active for side-only metrics)</div>
+            <canvas id="sideCanvas" class="hidden"></canvas>
+            <img id="sideOverlayImg" class="overlay-img hidden" alt="Side clinical overlay" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: 4-Tab Quantitative Workbench -->
+    <section class="panel data-panel">
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="tab-overview" type="button">Overview &amp; Anthropometry</button>
+        <button class="tab-btn" data-tab="tab-metrics" type="button">96-Metric Inspector</button>
+        <button class="tab-btn" data-tab="tab-prompt" type="button">Grounded Prompt Packet</button>
+        <button class="tab-btn" data-tab="tab-auditor" type="button">External AI Auditor</button>
+      </nav>
+
+      <!-- TAB 1: Overview & Anthropometry -->
+      <div id="tab-overview" class="tab-pane active">
+        <div class="score-hero">
+          <div class="true-score-box">
+            <span class="eyebrow">CALIBRATED MONOTONIC TRUE_SCORE</span>
+            <div class="score-number" id="trueScoreDisplay">—</div>
+            <div class="score-sub" id="trueScore4dp">Run analysis to compute 4-decimal trace</div>
+            <div class="rarity-pill" id="rarityDisplay">Awaiting evaluation</div>
+          </div>
+          <div class="pillars-grid" id="pillarsGrid"></div>
+        </div>
+
+        <div id="qcBox" class="qc-box hidden"></div>
+
+        <div class="section-bar">
+          <h3>Iris-Calibrated Anthropometric Measurements</h3>
+          <input type="search" id="measSearch" class="search-input" placeholder="Filter ratios, angles, mm…" />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="measTable">
+            <thead>
+              <tr>
+                <th>Measurement</th>
+                <th>View</th>
+                <th>Measured</th>
+                <th>Rubric Ideal Anchor</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 2: 96-Metric Inspector -->
+      <div id="tab-metrics" class="tab-pane">
+        <div class="filter-bar">
+          <div class="segmented" id="pillarFilter">
+            <button class="seg-btn active" data-pillar="ALL" type="button">All (96)</button>
+            <button class="seg-btn" data-pillar="HARM" type="button">HARM (26)</button>
+            <button class="seg-btn" data-pillar="MISC" type="button">MISC (50)</button>
+            <button class="seg-btn" data-pillar="ANGU" type="button">ANGU (9)</button>
+            <button class="seg-btn" data-pillar="DIMO" type="button">DIMO (11)</button>
+          </div>
+          <input type="search" id="metricSearch" class="search-input" placeholder="Search 96 sub-metrics…" />
+        </div>
+        <div class="table-wrap tall">
+          <table class="data-table" id="metricsTable">
+            <thead>
+              <tr>
+                <th>Pillar</th>
+                <th>Sub-Metric</th>
+                <th>Tier</th>
+                <th>Points</th>
+                <th>Source</th>
+                <th>Measurement &amp; Justification</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 3: Grounded Prompt Packet -->
+      <div id="tab-prompt" class="tab-pane">
+        <div class="packet-header">
+          <div>
+            <h3>Geometry-Grounded AI Companion Prompt</h3>
+            <p class="hint">Injects exact local CV ratios, angles, iris-calibrated mm, and <code>[CV-LOCKED]</code> tiers into <code>calibrated_facial_analysis_prompt.md</code> so external VLMs cannot hallucinate facial geometry.</p>
+          </div>
+          <div class="action-group">
+            <button id="btnCopyPrompt" class="btn btn-primary btn-sm" type="button">Copy Full Prompt Packet</button>
+            <button id="btnDownloadPrompt" class="btn btn-secondary btn-sm" type="button">Download .md</button>
+          </div>
+        </div>
+        <textarea id="promptPacketArea" class="code-area" readonly placeholder="Run analysis first to generate the Grounded Prompt Packet…"></textarea>
+      </div>
+
+      <!-- TAB 4: External AI Auditor -->
+      <div id="tab-auditor" class="tab-pane">
+        <div class="packet-header">
+          <div>
+            <h3>External VLM Response Auditor &amp; Deterministic Score Verifier</h3>
+            <p class="hint">Paste any 96-metric Markdown or JSON response from ChatGPT, Claude, or Gemini to detect point hallucinations, arithmetic drift, and disagreements with locked CV landmarks.</p>
+          </div>
+          <div class="action-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkEnforceCvLocks" checked />
+              Enforce CV-Locked Geometric Tiers
+            </label>
+            <button id="btnRunAudit" class="btn btn-primary btn-sm" type="button">Audit &amp; Recompute</button>
+          </div>
+        </div>
+        <textarea id="aiPasteArea" class="code-area short" placeholder="Paste the external AI's 96-metric evaluation output here (or click 'Load Current Report into Auditor' below to test)…"></textarea>
+        <div class="audit-actions">
+          <button id="btnLoadSelfReport" class="btn btn-ghost btn-sm" type="button">Load Current Report as Sample Input</button>
+          <button id="btnApplyAuditHybrid" class="btn btn-accent btn-sm hidden" type="button">Apply Audited Hybrid Ratings to Inspector</button>
+        </div>
+        <div id="auditResultBox" class="audit-result hidden"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

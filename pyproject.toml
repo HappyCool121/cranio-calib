@@ -1,0 +1,40 @@
+[project]
+name = "cranio-calib"
+version = "0.1.0"
+description = "Local CV craniofacial anthropometry (MediaPipe 478+Iris, BiSeNet 19-class) and monotonic 96-metric calibration studio"
+readme = "README.md"
+authors = [
+    { name = "Imari", email = "ahmadsecondacc@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.170.4",
+    "httpx>=0.29.0",
+    "mediapipe>=1.5.0",
+    "numpy>=2.6.0",
+    "onnxruntime>=1.32.0",
+    "pillow>=13.0.0",
+    "pydantic>=2.14.4",
+    "python-multipart>=0.0.37",
+    "pyyaml>=6.0.5",
+    "rich>=15.0.0",
+    "typer>=0.31.1",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+cranio-calib = "cranio_calib:main"
+
+[project.optional-dependencies]
+vlm = [
+    "mlx-vlm>=0.8.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.8,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

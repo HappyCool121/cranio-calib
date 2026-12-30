@@ -1,0 +1,172 @@
+"""Local small-model registry, atomic downloader, and runtime status checks."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+from pathlib import Path
+from typing import Any
+
+import httpx
+import onnxruntime as ort
+from pydantic import BaseModel
+
+FACE_LANDMARKER_URLS = [
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+]
+
+BISENET_ONNX_URLS = [
+    "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.onnx",
+    "https://huggingface.co/PayamFard123/dermaintel-face-parsing/resolve/main/resnet18.onnx",
+]
+
+DEFAULT_LOCAL_VLM_REPO = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
+
+
+class ModelAssetStatus(BaseModel):
+    key: str
+    name: str
+    kind: str
+    cached: bool
+    path: str | None = None
+    size_mb: float | None = None
+    runtime_ready: bool
+    detail: str
+
+
+def get_model_cache_dir() -> Path:
+    override = os.environ.get("CRANIO_CALIB_MODEL_DIR")
+    base = Path(override) if override else (Path.home() / ".cache" / "cranio-calib" / "models")
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _download_with_fallbacks(urls: list[str], dest: Path, min_bytes: int = 100_000) -> Path:
+    if dest.exists() and dest.stat().st_size >= min_bytes:
+        return dest
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    last_err: Exception | None = None
+
+    for url in urls:
+        try:
+            with httpx.Client(follow_redirects=True, timeout=120.0) as client:
+                with client.stream("GET", url) as resp:
+                    resp.raise_for_status()
+                    with tmp.open("wb") as fh:
+                        for chunk in resp.iter_bytes(chunk_size=1024 * 256):
+                            fh.write(chunk)
+            if tmp.stat().st_size < min_bytes:
+                raise RuntimeError(
+                    f"Downloaded file from {url} too small ({tmp.stat().st_size} bytes)"
+                )
+            tmp.replace(dest)
+            return dest
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+    raise RuntimeError(f"Failed to download model asset {dest.name}: {last_err}")
+
+
+def ensure_face_landmarker_model() -> Path:
+    dest = get_model_cache_dir() / "face_landmarker.task"
+    return _download_with_fallbacks(FACE_LANDMARKER_URLS, dest, min_bytes=1_500_000)
+
+
+def ensure_bisenet_onnx_model() -> Path:
+    dest = get_model_cache_dir() / "bisenet_resnet18.onnx"
+    return _download_with_fallbacks(BISENET_ONNX_URLS, dest, min_bytes=20_000_000)
+
+
+def ensure_core_cv_models() -> dict[str, Path]:
+    return {
+        "face_landmarker": ensure_face_landmarker_model(),
+        "bisenet_onnx": ensure_bisenet_onnx_model(),
+    }
+
+
+def _check_hf_cached_repo(repo_id: str) -> tuple[bool, str | None, float | None]:
+    hf_hub = Path.home() / ".cache" / "huggingface" / "hub"
+    folder_name = "models--" + repo_id.replace("/", "--")
+    repo_dir = hf_hub / folder_name
+    if not repo_dir.exists():
+        return False, None, None
+    safetensors = list(repo_dir.rglob("*.safetensors"))
+    if not safetensors:
+        return False, str(repo_dir), None
+    total_bytes = sum(p.stat().st_size for p in safetensors if p.exists())
+    if total_bytes < 50_000_000:
+        return False, str(repo_dir), round(total_bytes / (1024 * 1024), 2)
+    return True, str(repo_dir), round(total_bytes / (1024 * 1024), 1)
+
+
+def get_models_status(vlm_repo: str = DEFAULT_LOCAL_VLM_REPO) -> list[ModelAssetStatus]:
+    cache_dir = get_model_cache_dir()
+    mp_path = cache_dir / "face_landmarker.task"
+    bi_path = cache_dir / "bisenet_resnet18.onnx"
+
+    mp_cached = mp_path.exists() and mp_path.stat().st_size >= 1_500_000
+    bi_cached = bi_path.exists() and bi_path.stat().st_size >= 20_000_000
+    providers = ort.get_available_providers()
+    preferred_provider = (
+        "CoreMLExecutionProvider" if "CoreMLExecutionProvider" in providers else "CPUExecutionProvider"
+    )
+
+    mlx_installed = importlib.util.find_spec("mlx_vlm") is not None
+    vlm_cached, vlm_dir, vlm_mb = _check_hf_cached_repo(vlm_repo)
+    if mlx_installed and vlm_cached:
+        vlm_detail = f"mlx-vlm ready; {vlm_repo} cached ({vlm_mb} MB)"
+    elif mlx_installed:
+        vlm_detail = f"mlx-vlm installed; {vlm_repo} weights will download on first local-vlm run (~1.9 GB)"
+    else:
+        vlm_detail = (
+            "Optional Apple Silicon VLM not installed yet. Run `uv sync --extra vlm` "
+            f"to enable 100% offline `{vlm_repo}` soft-tissue grading."
+        )
+
+    return [
+        ModelAssetStatus(
+            key="face_landmarker",
+            name="MediaPipe Face Landmarker (478 3D + 10 Iris + 52 Blendshapes)",
+            kind="cv_landmarks",
+            cached=mp_cached,
+            path=str(mp_path) if mp_cached else None,
+            size_mb=round(mp_path.stat().st_size / (1024 * 1024), 2) if mp_cached else 3.6,
+            runtime_ready=mp_cached,
+            detail="Float16 task bundle for sub-pixel iris calibration, 3D head pose, and frontal landmarks",
+        ),
+        ModelAssetStatus(
+            key="bisenet_onnx",
+            name="BiSeNet ResNet-18 CelebAMask-HQ (19-Class Semantic Face/Hair/Neck/Ear Parser)",
+            kind="cv_segmentation",
+            cached=bi_cached,
+            path=str(bi_path) if bi_cached else None,
+            size_mb=round(bi_path.stat().st_size / (1024 * 1024), 2) if bi_cached else 48.9,
+            runtime_ready=bi_cached,
+            detail=f"ONNX Runtime ({preferred_provider}) for hairline/trichion, neck width, ears, lateral silhouette, and CIELAB skin masks",
+        ),
+        ModelAssetStatus(
+            key="local_mlx_vlm",
+            name=f"Apple MLX Local VLM ({vlm_repo})",
+            kind="optional_local_vlm",
+            cached=vlm_cached,
+            path=vlm_dir,
+            size_mb=vlm_mb,
+            runtime_ready=mlx_installed,
+            detail=vlm_detail,
+        ),
+    ]
+
+
+def load_bisenet_session() -> ort.InferenceSession:
+    onnx_path = ensure_bisenet_onnx_model()
+    avail = ort.get_available_providers()
+    # CPUExecutionProvider on M4 runs 512x512 ResNet18 in ~28ms without CoreML graph-compile warmup lag
+    providers: list[Any] = ["CPUExecutionProvider"]
+    if "CoreMLExecutionProvider" in avail and os.environ.get("CRANIO_CALIB_USE_COREML") == "1":
+        providers = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+    return ort.InferenceSession(str(onnx_path), providers=providers)

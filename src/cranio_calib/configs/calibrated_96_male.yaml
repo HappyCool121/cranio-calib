@@ -1,0 +1,921 @@
+id: calibrated_96_male
+name: "Calibrated 96-Metric Facial Aesthetics Framework (Adult Male Edition)"
+version: "1.0.0"
+subject_profile: "adult_male"
+iris_diameter_mm: 11.85
+penalty:
+  clamp_min: 2.5000
+  clamp_max: 8.0000
+  numerator: 8.2500
+  offset: 0.2500
+
+pillars:
+  HARM:
+    name: "Craniofacial Harmony & Proportions"
+    base_weight: 0.32
+    max_raw: 389.74
+    min_raw: -409.92
+    span: 799.66
+    neutral_tier: 4
+  MISC:
+    name: "Miscellaneous Features"
+    base_weight: 0.26
+    max_raw: 1031.00
+    min_raw: -460.00
+    span: 1491.00
+    neutral_tier: 4
+    subsections:
+      1A: { name: "Skin", max_raw: 160.0, min_raw: -95.0 }
+      1B: { name: "Eye Area", max_raw: 231.0, min_raw: -186.0 }
+      1C: { name: "Colouring", max_raw: 135.0, min_raw: 2.0 }
+      1D: { name: "Overall Lower Third", max_raw: 170.0, min_raw: -28.0 }
+      1E: { name: "Lips", max_raw: 110.0, min_raw: -32.0 }
+      1F: { name: "Nose", max_raw: 110.0, min_raw: -31.0 }
+      1G: { name: "Other Misc", max_raw: 115.0, min_raw: -90.0 }
+  ANGU:
+    name: "Angularity & Soft-Tissue Definition"
+    base_weight: 0.22
+    max_raw: 149.83
+    min_raw: 19.03
+    span: 130.80
+    neutral_tier: 4
+  DIMO:
+    name: "Sexual Dimorphism / Masculinity"
+    base_weight: 0.20
+    max_raw: 120.00
+    min_raw: -67.44
+    span: 187.44
+    neutral_tier: 4
+
+rarity_bands:
+  - { min: -99.0, max: 2.00, label: "Otherworldly / unquantifiably unattractive (< 1 in 2,316 bottom tail)" }
+  - { min: 2.00, max: 3.00, label: "Extraordinarily to extremely unattractive (~1 in 2,316 to 1 in 39)" }
+  - { min: 3.00, max: 4.00, label: "Very unattractive (3.0 ≈ 1 in 39; 3.5 ≈ 1 in 10)" }
+  - { min: 4.00, max: 4.50, label: "Solidly / ordinarily unattractive (4.0 ≈ 1 in 3.7 below median)" }
+  - { min: 4.50, max: 5.00, label: "Below average, ordinary (4.5 ≈ 1 in 2.2 below median)" }
+  - { min: 5.00, max: 5.50, label: "Population average / completely ordinary (5.0 = 1 in 2 / 50th percentile)" }
+  - { min: 5.50, max: 6.00, label: "Moderately above average (5.5 ≈ top 1 in 2.7 / 63rd percentile)" }
+  - { min: 6.00, max: 6.50, label: "Decently attractive (6.0 ≈ top 1 in 5.4 / 81st percentile)" }
+  - { min: 6.50, max: 7.00, label: "Noticeably attractive (6.5 ≈ top 1 in 16 / 94th percentile)" }
+  - { min: 7.00, max: 7.50, label: "Considerably attractive (7.0 ≈ top 1 in 68–100 / 98.5–99th percentile)" }
+  - { min: 7.50, max: 8.00, label: "Highly attractive (7.5 ≈ top 1 in 440 / 99.77th percentile)" }
+  - { min: 8.00, max: 8.50, label: "Surpassingly attractive, model-tier (8.0 ≈ top 1 in 4,100)" }
+  - { min: 8.50, max: 9.00, label: "Exceptionally attractive, elite model-tier (8.5 ≈ top 1 in 58,000)" }
+  - { min: 9.00, max: 10.01, label: "Near perfect, one in millions (9.0 ≈ top 1 in 1,200,000+)" }
+
+metrics:
+  # ==================== SECTION 1: MISC (50 Metrics) ====================
+  # 1A. Skin (6 metrics | MAX = +160, WORST = -95)
+  - id: misc_1a_skin_clearness
+    name: "Skin clearness (acne + blemishes)"
+    pillar: MISC
+    subsection: "1A"
+    tiers: [50, 25, 10, 5, 0, -10, -20, -30]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Zero active acne, papules, or blemishes"
+  - id: misc_1a_hyperpigmentation
+    name: "Hyperpigmentation"
+    pillar: MISC
+    subsection: "1A"
+    tiers: [30, 10, 5, 2, 0, -5, -10, -30]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Even melanin/hemoglobin tone; zero blotching"
+  - id: misc_1a_moles
+    name: "Moles"
+    pillar: MISC
+    subsection: "1A"
+    tiers: [10, 7, 5, 3, 1, 0, -5, -10]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "None or visually imperceptible"
+  - id: misc_1a_skin_texture
+    name: "Skin texture"
+    pillar: MISC
+    subsection: "1A"
+    tiers: [15, 10, 5, 3, 1, 0, -2, -5]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Smooth, uniform surface without roughness"
+  - id: misc_1a_acne_scarring
+    name: "Acne scarring"
+    pillar: MISC
+    subsection: "1A"
+    tiers: [15, 10, 5, 3, 1, 0, -2, -5]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "Zero pitted, ice-pick, or rolling scars"
+  - id: misc_1a_facial_folds_wrinkles
+    name: "Facial folds + wrinkles"
+    pillar: MISC
+    subsection: "1A"
+    tiers: [40, 20, 10, 5, 2, 0, -5, -15]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Taut soft tissue; no nasolabial folds or rhytids"
+
+  # 1B. Eye Area (14 metrics | MAX = +231, WORST = -186)
+  - id: misc_1b_upper_eyelid
+    name: "Upper eyelid"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [35, 20, 10, 5, 3, 0, -5, -15]
+    required_view: front
+    modality: geometric
+    measurement_key: upper_eyelid_exposure_ratio
+    ideal_anchor: "Minimal/zero UEE; clean hooding, no ptosis/droop"
+  - id: misc_1b_lower_eyelid_shape
+    name: "Lower eyelid shape"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [20, 10, 5, 3, 1, 0, -3, -8]
+    required_view: front
+    modality: geometric
+    measurement_key: lower_lid_curvature
+    ideal_anchor: "Taut, straight to gently curved; zero lateral sag"
+  - id: misc_1b_sclera_show
+    name: "Sclera show"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [15, 5, 3, 1, 0, -5, -10, -15]
+    required_view: front
+    modality: geometric
+    measurement_key: sclera_show_ratio
+    ideal_anchor: "None; lower lid margin meets inferior limbus"
+  - id: misc_1b_eyelashes
+    name: "Eyelashes"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [15, 8, 4, 2, 0, -2, -4]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Thick, dense, dark lashes framing lid margin"
+  - id: misc_1b_eyebrows
+    name: "Eyebrows"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [30, 18, 9, 5, 2, 0, -5, -15]
+    required_view: front
+    modality: geometric
+    measurement_key: eyebrow_extension_ratio
+    ideal_anchor: "Thick, dense, horizontally long (past lateral canthus), dark"
+  - id: misc_1b_periorbital_darkening
+    name: "Periorbital darkening"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [25, 10, 5, 0, -5, -10, -30, -50]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Zero periorbital hyperpigmentation or hollowing shadow"
+  - id: misc_1b_under_eye_circles
+    name: "Under eye circles"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [15, 8, 4, 2, 0, -3, -5, -15]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Smooth tear trough without vascular dark circles or bags"
+  - id: misc_1b_lee
+    name: "LEE (lateral eyelid exposure)"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [15, 10, 5, 2, 0, -5, -8]
+    required_view: front
+    modality: geometric
+    measurement_key: lateral_eyelid_exposure_ratio
+    ideal_anchor: "None; lateral brow/hooding covers outer upper lid"
+  - id: misc_1b_eye_colour
+    name: "Eye colour (iris lightness)"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [10, 7, 5]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "T1: Light (blue/green/grey/ice hazel); T2: Medium hazel/amber; T3: Dark brown"
+  - id: misc_1b_scleral_triangles
+    name: "Scleral triangles"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [8, 4, 2, 1, 0, -5, -10, -15]
+    required_view: front
+    modality: geometric
+    measurement_key: scleral_triangle_balance
+    ideal_anchor: "Crisp, horizontally balanced medial and lateral scleral triangles"
+  - id: misc_1b_medial_canthus
+    name: "Medial canthus"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [10, 5, 2, 0, -1]
+    required_view: front
+    modality: geometric
+    measurement_key: medial_canthal_angle_deg
+    ideal_anchor: "Sharp, downturned, elongated inner corner (not rounded/webbed)"
+  - id: misc_1b_pfl
+    name: "PFL (palpebral fissure length)"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [20, 10, 5, 3, 0, -5, -10, -15]
+    required_view: front
+    modality: geometric
+    measurement_key: pfl_mm
+    ideal_anchor: "≥ 27 mm (~2.28× horizontal iris diameter)"
+  - id: misc_1b_sclera_colour
+    name: "Sclera colour"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [8, 4, 2, 0]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Clear bright white without icterus or injection"
+  - id: misc_1b_unibrow
+    name: "Unibrow"
+    pillar: MISC
+    subsection: "1B"
+    tiers: [5, 3, 1, -2, -5, -10, -15, -30]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Clean glabellar separation; zero synophrys"
+
+  # 1C. Colouring (7 metrics | MAX = +135, WORST = +2)
+  - id: misc_1c_skin_colour
+    name: "Skin colour"
+    pillar: MISC
+    subsection: "1C"
+    tiers: [30, 10, 5, 3, 0]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Warm golden/tanned undertone (dark Fitzpatrick II to low IV; healthy carotenoid/melanin glow)"
+  - id: misc_1c_lip_colour
+    name: "Lip colour"
+    pillar: MISC
+    subsection: "1C"
+    tiers: [15, 10, 5, 3, 0, -3]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Healthy reddish-pink vermilion contrast (not pale/cyanotic)"
+  - id: misc_1c_eyelash_visibility
+    name: "Eyelash visibility"
+    pillar: MISC
+    subsection: "1C"
+    tiers: [15, 8, 4, 2, 0]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "High contrast and clearly visible from conversational distance"
+  - id: misc_1c_eye_colour_contrast
+    name: "Eye colour (colouring contrast)"
+    pillar: MISC
+    subsection: "1C"
+    tiers: [20, 10, 5]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "T1: High-contrast light iris; T2: Medium/hazel; T3: Low-contrast dark iris"
+  - id: misc_1c_hair_colour
+    name: "Hair colour"
+    pillar: MISC
+    subsection: "1C"
+    tiers: [25, 10, 5, 0]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Rich dark pigment (black to dark/medium brown) providing frame contrast"
+  - id: misc_1c_eyebrow_colour
+    name: "Eyebrow colour"
+    pillar: MISC
+    subsection: "1C"
+    tiers: [20, 10, 5, 0]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Dark, high-contrast brow pigment relative to skin"
+  - id: misc_1c_sclera_whiteness
+    name: "Sclera whiteness"
+    pillar: MISC
+    subsection: "1C"
+    tiers: [10, 5, 0]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Pure white sclera with zero redness or yellowing"
+
+  # 1D. Overall Lower Third (6 metrics | MAX = +170, WORST = -28)
+  - id: misc_1d_gonions
+    name: "Gonions"
+    pillar: MISC
+    subsection: "1D"
+    tiers: [40, 20, 10, 5, 3, 0, -5]
+    required_view: front
+    modality: geometric
+    measurement_key: jaw_width_pct
+    ideal_anchor: "Distinctly flared, structurally visible gonial angles"
+  - id: misc_1d_chin_shape
+    name: "Chin shape"
+    pillar: MISC
+    subsection: "1D"
+    tiers: [30, 15, 8, 4, 2, 0, -5]
+    required_view: front
+    modality: geometric
+    measurement_key: chin_squareness_ratio
+    ideal_anchor: "Square, flat-bottomed masculine mental contour (not pointed/recessed)"
+  - id: misc_1d_chin_width
+    name: "Chin width"
+    pillar: MISC
+    subsection: "1D"
+    tiers: [25, 13, 7, 3, 0, -5]
+    required_view: front
+    modality: geometric
+    measurement_key: chin_to_mouth_width_ratio
+    ideal_anchor: "Broad horizontal chin pad aligning with oral commissures/nasal wings"
+  - id: misc_1d_ramus_length
+    name: "Ramus length"
+    pillar: MISC
+    subsection: "1D"
+    tiers: [35, 20, 10, 5, 3, 0, -5]
+    required_view: side
+    modality: geometric
+    measurement_key: ramus_to_mandible_ratio
+    ideal_anchor: "Vertically tall posterior mandibular ramus"
+  - id: misc_1d_mandible_length
+    name: "Mandible length"
+    pillar: MISC
+    subsection: "1D"
+    tiers: [30, 15, 8, 4, 2, 0, -5]
+    required_view: side
+    modality: geometric
+    measurement_key: pogonion_offset_mm
+    ideal_anchor: "Long, well-projected mandibular corpus from gonion to pogonion"
+  - id: misc_1d_mandible_shape
+    name: "Mandible shape"
+    pillar: MISC
+    subsection: "1D"
+    tiers: [10, 5, 3, 1, 0, -3]
+    required_view: side
+    modality: geometric
+    measurement_key: gonial_angle_deg
+    ideal_anchor: "Straight inferior mandibular border with minimal antegonial notching"
+
+  # 1E. Lips (8 metrics | MAX = +110, WORST = -32)
+  - id: misc_1e_lip_width
+    name: "Lip width"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [25, 12, 6, 3, 1, 0, -5]
+    required_view: front
+    modality: geometric
+    measurement_key: mouth_to_nose_ratio
+    ideal_anchor: "Wide horizontal mouth (~1.45–1.6× nasal alar width; reaches medial iris line)"
+  - id: misc_1e_philtrum_length
+    name: "Philtrum length"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [20, 10, 5, 3, 1, 0, -5]
+    required_view: front
+    modality: geometric
+    measurement_key: philtrum_mm
+    ideal_anchor: "Compact vertical philtrum (~11–14 mm; 2.1–2.5× shorter than chin)"
+  - id: misc_1e_philtrum_ridges
+    name: "Philtrum ridges"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [10, 5, 2, 0, -3]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "Crisp, sculpted philtral columns"
+  - id: misc_1e_lip_fullness
+    name: "Lip fullness"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [15, 8, 4, 2, 1, 0, -5]
+    required_view: front
+    modality: geometric
+    measurement_key: lip_upper_to_lower_ratio
+    ideal_anchor: "Balanced, well-volumized vermilion (~1:1.2 to 1:1.4 upper-to-lower ratio)"
+  - id: misc_1e_lip_health
+    name: "Lip health"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [15, 8, 4, 2, 1, 0, -5]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Hydrated, smooth vermilion with zero chapping or fissuring"
+  - id: misc_1e_commissures
+    name: "Commissures"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [10, 5, 2, 0, -3]
+    required_view: front
+    modality: geometric
+    measurement_key: commissure_tilt_deg
+    ideal_anchor: "Neutral to slight natural upturn at oral corners (no downturned marionette pull)"
+  - id: misc_1e_cupids_bow
+    name: "Cupid's bow"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [10, 5, 2, 0, -3]
+    required_view: front
+    modality: geometric
+    measurement_key: cupids_bow_depth_mm
+    ideal_anchor: "Defined M-contour along superior vermilion border"
+  - id: misc_1e_lip_seal
+    name: "Lip seal"
+    pillar: MISC
+    subsection: "1E"
+    tiers: [5, 3, 1, 0, -3]
+    required_view: front
+    modality: geometric
+    measurement_key: lip_gap_mm
+    ideal_anchor: "Effortless, straight competence at rest without mentalis strain"
+
+  # 1F. Nose (7 metrics | MAX = +110, WORST = -31)
+  - id: misc_1f_alar_width
+    name: "Alar width"
+    pillar: MISC
+    subsection: "1F"
+    tiers: [15, 8, 4, 2, 1, 0, -5]
+    required_view: front
+    modality: geometric
+    measurement_key: nose_to_bizygo_ratio
+    ideal_anchor: "Compact alar base (~20% of bizygomatic width; aligns near medial canthi)"
+  - id: misc_1f_nose_bulbosity
+    name: "Nose bulbosity"
+    pillar: MISC
+    subsection: "1F"
+    tiers: [20, 10, 5, 3, 1, 0, -5]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "Refined cartilaginous tip; low soft-tissue bulbosity"
+  - id: misc_1f_nasal_tip
+    name: "Nasal tip"
+    pillar: MISC
+    subsection: "1F"
+    tiers: [25, 12, 6, 3, 1, 0, -5]
+    required_view: side
+    modality: geometric
+    measurement_key: nasolabial_angle_deg
+    ideal_anchor: "Well-supported, defined tip without ptosis/drooping (~95–105° nasolabial angle)"
+  - id: misc_1f_nostril_show
+    name: "Nostril show"
+    pillar: MISC
+    subsection: "1F"
+    tiers: [20, 10, 5, 3, 1, 0, -5]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Minimal anterior nostril exposure in neutral front view"
+  - id: misc_1f_nostril_flare
+    name: "Nostril flare"
+    pillar: MISC
+    subsection: "1F"
+    tiers: [10, 5, 2, 0, -3]
+    required_view: front
+    modality: geometric
+    measurement_key: alar_to_intercanthal_ratio
+    ideal_anchor: "Straight alar sidewalls without lateral nostril flaring"
+  - id: misc_1f_dorsum
+    name: "Dorsum"
+    pillar: MISC
+    subsection: "1F"
+    tiers: [5, 3, 1, 0, -3]
+    required_view: both
+    modality: geometric
+    measurement_key: dorsum_deviation_mm
+    ideal_anchor: "Straight nasal bridge without dorsal hump, saddle, or C/S-deviation"
+  - id: misc_1f_radix_projection
+    name: "Radix projection"
+    pillar: MISC
+    subsection: "1F"
+    tiers: [15, 8, 4, 2, 1, 0, -5]
+    required_view: side
+    modality: geometric
+    measurement_key: radix_step_mm
+    ideal_anchor: "Strong anterior radix/nasion projection creating a distinct nasofrontal step"
+
+  # 1G. Other Misc (2 metrics | MAX = +115, WORST = -90)
+  - id: misc_1g_ears
+    name: "Ears"
+    pillar: MISC
+    subsection: "1G"
+    tiers: [15, 8, 4, 0, -5, -10, -20, -40]
+    required_view: front
+    modality: geometric
+    measurement_key: ear_protrusion_ratio
+    ideal_anchor: "Pinned back close to cranium, vertical height roughly brow-to-subnasale"
+  - id: misc_1g_symmetry
+    name: "Symmetry"
+    pillar: MISC
+    subsection: "1G"
+    tiers: [100, 70, 50, 30, 10, 0, -10, -50]
+    required_view: front
+    modality: geometric
+    measurement_key: bilateral_symmetry_pct
+    ideal_anchor: "High bilateral craniofacial symmetry across midline (eyes, zygos, nose, jaw)"
+
+  # ==================== SECTION 2: ANGU (9 Metrics) ====================
+  - id: angu_mandible_visibility_front
+    name: "Mandible Visibility (Front)"
+    pillar: ANGU
+    tiers: [24.75, 21.04, 17.33, 13.61, 9.90, 6.19, 3.09]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "Broad mandible flare, crisp inferior border shadow, zero submental/jowl fat masking"
+  - id: angu_facial_3dness
+    name: "Facial 3D-ness"
+    pillar: ANGU
+    tiers: [18.75, 15.94, 13.13, 10.33, 7.52, 4.71, 2.36]
+    required_view: both
+    modality: morphological
+    ideal_anchor: "Strong anterior midface projection, multi-planar depth, robust infraorbital support"
+  - id: angu_gonion_sharpness
+    name: "Gonion Sharpness"
+    pillar: ANGU
+    tiers: [18.75, 15.94, 13.13, 10.33, 7.52, 4.71, 2.36]
+    required_view: both
+    modality: morphological
+    ideal_anchor: "Crisp, visibly sharp bony gonial corner without soft-tissue rounding"
+  - id: angu_facial_depth
+    name: "Facial Depth"
+    pillar: ANGU
+    tiers: [17.25, 14.66, 12.08, 9.49, 6.91, 4.33, 2.17]
+    required_view: side
+    modality: geometric
+    measurement_key: facial_depth_ratio
+    ideal_anchor: "Strong forward sagittal growth of both maxilla and mandible relative to cranial base"
+  - id: angu_mandible_ramus_visibility
+    name: "Mandible & Ramus Visibility"
+    pillar: ANGU
+    tiers: [16.74, 14.23, 11.71, 9.19, 6.68, 4.17, 2.09]
+    required_view: both
+    modality: morphological
+    ideal_anchor: "Tall ramus and rear-jaw border clearly delineated from neck in front and profile views"
+  - id: angu_ogee_curve
+    name: "Ogee Curve"
+    pillar: ANGU
+    tiers: [15.75, 13.39, 11.03, 8.67, 6.30, 3.94, 1.97]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "Distinct S-shaped malar-to-submalar contour from upper cheek convexity to lower hollow"
+  - id: angu_cheekbone_visibility
+    name: "Cheekbone Visibility"
+    pillar: ANGU
+    tiers: [15.11, 12.85, 10.58, 8.32, 6.05, 3.79, 1.89]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "High, wide-set malars casting a sharp sub-zygomatic shadow line (hollow cheeks)"
+  - id: angu_chin_angularity
+    name: "Chin Angularity"
+    pillar: ANGU
+    tiers: [12.30, 10.46, 8.61, 6.77, 4.92, 3.08, 1.54]
+    required_view: both
+    modality: morphological
+    ideal_anchor: "Squared, defined mental pad with crisp pogonion projection and low soft-tissue convexity"
+  - id: angu_lower_midface_fat
+    name: "Lower-Midface Fat"
+    pillar: ANGU
+    tiers: [10.43, 8.86, 7.30, 5.73, 4.17, 3.13, 1.56]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "Very low buccal/parotid fat volume yielding taut, lean lower-midface planes"
+
+  # ==================== SECTION 3: DIMO (11 Metrics) ====================
+  - id: dimo_eye_depth
+    name: "Eye depth"
+    pillar: DIMO
+    tiers: [22.32, 16.74, 11.16, 0.00, -33.48]
+    required_view: both
+    modality: morphological
+    ideal_anchor: "Very deep-set globes beneath strong supraorbital projection with pronounced orbital shadowing"
+  - id: dimo_brow_ridge_shape
+    name: "Brow ridge shape"
+    pillar: DIMO
+    tiers: [13.44, 10.08, 6.72, 3.36, -3.36]
+    required_view: side
+    modality: geometric
+    measurement_key: brow_ridge_inclination_deg
+    ideal_anchor: "Pronounced supraorbital bossing with a sharp, continuous brow margin"
+  - id: dimo_chin_shape
+    name: "Chin shape"
+    pillar: DIMO
+    tiers: [12.72, 9.54, 6.36, 3.36, -12.72]
+    required_view: both
+    modality: geometric
+    measurement_key: chin_squareness_ratio
+    ideal_anchor: "Broad, square, forward-projected chin with strong pogonion and flat horizontal base"
+  - id: dimo_buccal_fat_size
+    name: "Buccal fat size"
+    pillar: DIMO
+    tiers: [11.70, 8.78, 5.85, 2.93, -2.93]
+    required_view: front
+    modality: morphological
+    ideal_anchor: "Very low buccal fat pad volume with sub-malar hollowing that accentuates male bone mass"
+  - id: dimo_ramus_length_front
+    name: "Ramus length (front)"
+    pillar: DIMO
+    tiers: [11.53, 8.65, 5.77, 2.88, -2.88]
+    required_view: front
+    modality: geometric
+    measurement_key: jaw_frontal_angle_deg
+    ideal_anchor: "Tall, vertically dominant ramus creating a broad, commanding frontal lower jaw"
+  - id: dimo_gonion_outward_growth
+    name: "Gonion outward growth"
+    pillar: DIMO
+    tiers: [11.04, 8.28, 5.52, 2.76, -2.76]
+    required_view: front
+    modality: geometric
+    measurement_key: jaw_width_pct
+    ideal_anchor: "Strong lateral gonial eversion/flare producing a wide, square lower-face silhouette"
+  - id: dimo_narrowing_upper_third
+    name: "Narrowing upper third"
+    pillar: DIMO
+    tiers: [9.00, 6.75, 4.50, 2.25, -2.25]
+    required_view: front
+    modality: geometric
+    measurement_key: bitemporal_width_pct
+    ideal_anchor: "Noticeably narrower upper third/temples relative to broad bizygomatic and bigonial widths"
+  - id: dimo_facial_hair_development
+    name: "Facial hair development"
+    pillar: DIMO
+    tiers: [7.80, 5.85, 3.90, 1.95, -1.95]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "High terminal follicle density (heavy even stubble or dense beard capacity reinforcing jaw mass; if clean-shaven with visible dense shadow = T2–T3; zero visible follicle shadow = T4)"
+  - id: dimo_rough_skin_texture
+    name: "Rough skin texture"
+    pillar: DIMO
+    tiers: [7.20, 5.40, 3.60, 1.80, -1.80]
+    required_view: front
+    modality: colorimetric
+    ideal_anchor: "Thicker, coarser mature male dermis with visible pores/grain (porcelain/neotenous skin = T4–T5)"
+  - id: dimo_cheekbone_size
+    name: "Cheekbone size"
+    pillar: DIMO
+    tiers: [6.91, 5.18, 3.46, 1.73, -1.73]
+    required_view: front
+    modality: geometric
+    measurement_key: bizygomatic_prominence_score
+    ideal_anchor: "Robust, high, laterally projecting malar bone mass supporting a wide masculine midface"
+  - id: dimo_lip_fullness
+    name: "Lip fullness"
+    pillar: DIMO
+    tiers: [6.34, 4.75, 3.17, 1.58, -1.58]
+    required_view: front
+    modality: geometric
+    measurement_key: lip_height_to_lower_third_pct
+    ideal_anchor: "Relatively thin-to-moderate masculine vermilion fullness with a taut border (very full/plump lips = T4–T5)"
+
+  # ==================== SECTION 4: HARM (26 Metrics) ====================
+  - id: harm_jaw_width
+    name: "Jaw Width"
+    pillar: HARM
+    tiers: [20.59, 18.53, 10.29, 6.18, -18.53, -46.32]
+    required_view: front
+    modality: geometric
+    measurement_key: jaw_width_pct
+    ideal_range: [87.5, 91.5]
+    unit: "%"
+    ideal_anchor: "Bigonial width = 87.5–91.5% of bizygomatic cheekbone width"
+  - id: harm_eye_to_eyebrow_distance
+    name: "Eye to Eyebrow Distance"
+    pillar: HARM
+    tiers: [19.83, 17.84, 9.91, 5.95, -5.95, -11.90]
+    required_view: front
+    modality: geometric
+    measurement_key: eye_to_eyebrow_ratio
+    ideal_range: [0.35, 0.80]
+    unit: "×"
+    ideal_anchor: "Low-set brows close to upper lid crease (< 0.8× eye height) without ptosis"
+  - id: harm_brow_ridge_inclination_angle
+    name: "Brow Ridge Inclination Angle"
+    pillar: HARM
+    tiers: [19.83, 17.84, 9.91, 5.96, -5.96, -11.90]
+    required_view: side
+    modality: geometric
+    measurement_key: brow_ridge_inclination_deg
+    ideal_range: [13.0, 22.0]
+    unit: "°"
+    ideal_anchor: "Smooth yet well-defined supraorbital contour transitioning cleanly into forehead"
+  - id: harm_facial_thirds
+    name: "Facial Thirds"
+    pillar: HARM
+    tiers: [19.83, 17.84, 9.91, 5.95, -5.95, -11.90]
+    required_view: front
+    modality: geometric
+    measurement_key: facial_thirds_max_dev_pct
+    ideal_range: [0.0, 1.2]
+    unit: "% dev"
+    ideal_anchor: "Upper 30.0–32.0%, Middle 31.4–33.4%, Lower 33.9–37.0% of hairline-to-menton height"
+  - id: harm_nasofrontal_angle
+    name: "Nasofrontal Angle"
+    pillar: HARM
+    tiers: [19.06, 17.16, 9.53, 5.72, -5.72, -34.31]
+    required_view: side
+    modality: geometric
+    measurement_key: nasofrontal_angle_deg
+    ideal_range: [116.0, 128.0]
+    unit: "°"
+    ideal_anchor: "116–128° glabella–nasion–dorsum angle on true lateral profile"
+  - id: harm_neck_width
+    name: "Neck Width"
+    pillar: HARM
+    tiers: [19.06, 17.16, 9.53, 5.72, -17.16, -34.31]
+    required_view: front
+    modality: geometric
+    measurement_key: neck_width_pct
+    ideal_range: [92.0, 98.0]
+    unit: "%"
+    ideal_anchor: "Frontal neck width = 92–98% of bigonial jaw width"
+  - id: harm_lower_third_proportion
+    name: "Lower Third Proportion (Total Face)"
+    pillar: HARM
+    tiers: [18.30, 16.47, 9.15, 5.49, -5.49, -10.98]
+    required_view: front
+    modality: geometric
+    measurement_key: lower_third_total_pct
+    ideal_range: [34.0, 37.0]
+    unit: "%"
+    ideal_anchor: "Subnasale-to-menton height = 34.0–37.0% of total facial height"
+  - id: harm_fwhr
+    name: "FWHR"
+    pillar: HARM
+    tiers: [18.30, 16.47, 9.15, 5.49, -16.47, -49.41]
+    required_view: front
+    modality: geometric
+    measurement_key: fwhr
+    ideal_range: [1.95, 2.05]
+    unit: "×"
+    ideal_anchor: "1.95–2.05 (bizygomatic width ÷ mid-brow-to-upper-lip vertical height)"
+  - id: harm_eye_aspect_ratio
+    name: "Eye Aspect Ratio"
+    pillar: HARM
+    tiers: [18.30, 16.47, 9.15, 5.49, -5.49, -10.98]
+    required_view: front
+    modality: geometric
+    measurement_key: eye_aspect_ratio
+    ideal_range: [3.00, 3.70]
+    unit: "×"
+    ideal_anchor: "3.0–3.7× horizontal palpebral fissure width ÷ vertical palpebral aperture"
+  - id: harm_gonial_angle
+    name: "Gonial Angle"
+    pillar: HARM
+    tiers: [16.78, 15.10, 8.39, 5.03, -10.07, -20.13]
+    required_view: side
+    modality: geometric
+    measurement_key: gonial_angle_deg
+    ideal_range: [115.0, 121.0]
+    unit: "°"
+    ideal_anchor: "115–121° posterior ramus to inferior mandibular corpus angle (side profile)"
+  - id: harm_ramus_length
+    name: "Ramus Length"
+    pillar: HARM
+    tiers: [14.41, 14.41, 8.01, 5.80, -10.59, -20.13]
+    required_view: side
+    modality: geometric
+    measurement_key: ramus_to_mandible_ratio
+    ideal_range: [0.65, 0.75]
+    unit: "×"
+    ideal_anchor: "Tall posterior ramus (~0.65–0.75× mandibular body length; note T1 = T2 = 14.41)"
+  - id: harm_thirds_of_jaw
+    name: "Thirds of Jaw"
+    pillar: HARM
+    tiers: [17.54, 15.78, 8.77, 6.48, -3.89, -23.35]
+    required_view: front
+    modality: geometric
+    measurement_key: chin_to_bigonial_pct
+    ideal_range: [31.0, 36.5]
+    unit: "%"
+    ideal_anchor: "Balanced transverse/vertical jaw segmentation and harmonious mandibular height"
+  - id: harm_chin_to_philtrum_ratio
+    name: "Chin to Philtrum Ratio"
+    pillar: HARM
+    tiers: [12.96, 11.67, 6.48, 3.89, -1.95, -3.89]
+    required_view: front
+    modality: geometric
+    measurement_key: chin_to_philtrum_ratio
+    ideal_range: [2.10, 2.50]
+    unit: "×"
+    ideal_anchor: "2.1–2.5× (lower-lip-stomion/vermilion to menton ÷ subnasale to upper-lip vermilion)"
+  - id: harm_lateral_canthal_tilt
+    name: "Lateral Canthal Tilt"
+    pillar: HARM
+    tiers: [12.35, 11.12, 6.18, 3.71, -3.71, -7.40]
+    required_view: front
+    modality: geometric
+    measurement_key: lateral_canthal_tilt_deg
+    ideal_range: [6.0, 8.0]
+    unit: "°"
+    ideal_anchor: "+6° to +8° upward lateral canthus inclination above horizontal inter-medial-canthal line"
+  - id: harm_mouth_to_nose_ratio
+    name: "Mouth to Nose Ratio"
+    pillar: HARM
+    tiers: [12.35, 11.12, 6.18, 3.71, -3.71, -7.40]
+    required_view: front
+    modality: geometric
+    measurement_key: mouth_to_nose_ratio
+    ideal_range: [1.40, 1.60]
+    unit: "×"
+    ideal_anchor: "1.4–1.6× cheilion-to-cheilion mouth width ÷ alar nasal base width"
+  - id: harm_esr
+    name: "Eye Separation Ratio (ESR)"
+    pillar: HARM
+    tiers: [12.20, 10.98, 6.59, 3.66, -10.98, -65.88]
+    required_view: front
+    modality: geometric
+    measurement_key: esr_pct
+    ideal_range: [45.0, 47.0]
+    unit: "%"
+    ideal_anchor: "45.0–47.0% (interpupillary distance ÷ bizygomatic cheekbone width)"
+  - id: harm_midface_ratio
+    name: "Midface Ratio"
+    pillar: HARM
+    tiers: [11.90, 10.71, 5.95, 3.57, -3.57, -7.14]
+    required_view: front
+    modality: geometric
+    measurement_key: midface_ratio
+    ideal_range: [0.98, 1.02]
+    unit: "×"
+    ideal_anchor: "0.98–1.02 (interpupillary distance ÷ interpupillary-line-to-upper-lip height)"
+  - id: harm_jaw_frontal_angle
+    name: "Jaw Frontal Angle"
+    pillar: HARM
+    tiers: [9.15, 8.24, 4.58, 2.75, -4.58, -9.15]
+    required_view: front
+    modality: geometric
+    measurement_key: jaw_frontal_angle_deg
+    ideal_range: [86.5, 92.5]
+    unit: "°"
+    ideal_anchor: "86.5–92.5° frontal lower-jaw slope convergence angle"
+  - id: harm_cheekbone_setness
+    name: "Cheekbone Setness"
+    pillar: HARM
+    tiers: [20.00, 10.00, 5.00, 2.50, 0.00, -2.50]
+    required_view: front
+    modality: geometric
+    measurement_key: cheekbone_setness_pct
+    ideal_range: [68.0, 92.0]
+    unit: "%"
+    ideal_anchor: "High-set malar apex positioned near inferior orbital rim / lower eye level"
+  - id: harm_face_length_ratio
+    name: "Face Length Ratio"
+    pillar: HARM
+    tiers: [20.00, 10.00, 5.00, 2.50, 0.00, -2.50]
+    required_view: front
+    modality: geometric
+    measurement_key: face_length_ratio
+    ideal_range: [1.33, 1.37]
+    unit: "×"
+    ideal_anchor: "1.33–1.37× total facial height (trichion to menton) ÷ bizygomatic width"
+  - id: harm_bizygomatic_width
+    name: "Bizygomatic Width"
+    pillar: HARM
+    tiers: [20.00, 10.00, 5.00, 2.50, 0.00, -2.50]
+    required_view: front
+    modality: geometric
+    measurement_key: bizygomatic_prominence_score
+    ideal_range: [8.0, 14.5]
+    unit: "%"
+    ideal_anchor: "Broad lateral zygomatic arch projection framing upper and lower thirds"
+  - id: harm_nose_to_bizygomatic_ratio
+    name: "Nose to Bizygomatic Ratio"
+    pillar: HARM
+    tiers: [7.00, 3.75, 1.88, 0.94, 0.00, -0.94]
+    required_view: front
+    modality: geometric
+    measurement_key: nose_to_bizygo_ratio
+    ideal_range: [0.19, 0.21]
+    unit: "×"
+    ideal_anchor: "Alar nasal width ≈ 20% (0.19–0.21×) of bizygomatic cheekbone width"
+  - id: harm_eyebrow_tilt
+    name: "Eyebrow Tilt"
+    pillar: HARM
+    tiers: [10.00, 5.00, 2.50, 0.00, -2.50, -5.00]
+    required_view: front
+    modality: geometric
+    measurement_key: eyebrow_tilt_deg
+    ideal_range: [6.5, 11.0]
+    unit: "°"
+    ideal_anchor: "+6.5° to +11° medial-to-lateral upward brow axis tilt"
+  - id: harm_medial_canthal_angle
+    name: "Medial Canthal Angle"
+    pillar: HARM
+    tiers: [7.50, 3.75, 1.88, 0.00, -1.88, -3.75]
+    required_view: front
+    modality: geometric
+    measurement_key: medial_canthal_angle_deg
+    ideal_range: [26.0, 38.0]
+    unit: "°"
+    ideal_anchor: "Symmetric, acute medial canthi with clean downward-inward vector"
+  - id: harm_bitemporal_width
+    name: "Bitemporal Width"
+    pillar: HARM
+    tiers: [7.50, 3.75, 1.88, 0.00, -1.88, -3.75]
+    required_view: front
+    modality: geometric
+    measurement_key: bitemporal_width_pct
+    ideal_range: [85.0, 92.0]
+    unit: "%"
+    ideal_anchor: "Temple width = 85–92% of bizygomatic cheekbone width"
+  - id: harm_lower_third_subdivision
+    name: "Lower Third Subdivision (Nostril–Commissure)"
+    pillar: HARM
+    tiers: [5.00, 2.50, 1.25, 0.00, -1.25, -2.50]
+    required_view: front
+    modality: geometric
+    measurement_key: lower_third_sub_pct
+    ideal_range: [31.0, 33.5]
+    unit: "%"
+    ideal_anchor: "Subnasale-to-stomion/commissure height = 31.0–33.5% of subnasale-to-menton height"
