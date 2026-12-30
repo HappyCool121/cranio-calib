@@ -367,3 +367,55 @@ def test_source_guide_deviation_tiers_and_3d_morphological_calibration() -> None
     assert r_lean["dimo_eye_depth"].tier <= 2 and r_bloat["dimo_eye_depth"].tier == 5
     assert r_lean["angu_cheekbone_visibility"].tier <= 2 and r_bloat["angu_cheekbone_visibility"].tier >= 6
     assert r_lean["misc_1b_eye_colour"].tier == 1 and r_bloat["misc_1b_eye_colour"].tier == 3
+
+
+def test_zoomed_out_side_profile_and_skin_toned_background_resilience() -> None:
+    """
+    Verify coarse-to-fine 2-pass Head-ROI BiSeNet parsing and skin-toned background CIELAB
+    guarding on zoomed-out wide/half-body profile compositions (e.g. outdoor sky + desert sand).
+    """
+    import cv2
+    import numpy as np
+
+    from cranio_calib.vision import load_bgr_image
+    from cranio_calib.vision.profile import extract_profile_analysis
+    from cranio_calib.vision.segmentation import CLS_SKIN, parse_face_semantics
+
+    side_src = load_bgr_image(DEMO_SIDE)
+    seg_src = parse_face_semantics(side_src)
+    skin_bgr = np.median(side_src[seg_src == CLS_SKIN], axis=0).astype(np.uint8)
+
+    # Embed a downscaled 280-px head crop inside a 960x760 sky-and-textured-desert-sand canvas (<9% face area)
+    head_small = cv2.resize(side_src, (280, 280), interpolation=cv2.INTER_AREA)
+    seg_small = cv2.resize(seg_src, (280, 280), interpolation=cv2.INTER_NEAREST)
+    canvas = np.zeros((960, 760, 3), dtype=np.uint8)
+    canvas[:440, :] = np.array([218, 192, 155], dtype=np.uint8)  # blue sky above horizon
+    # Textured warm golden sand dunes matching skin CIELAB tone (<16 LAB units from skin_bgr)
+    yy_grid, xx_grid = np.mgrid[440:960, 0:760]
+    ripple = (14.0 * np.sin(yy_grid / 5.5 + 0.02 * xx_grid)).astype(np.int16)
+    sand_base = np.clip(skin_bgr.astype(np.int16) + np.array([-12, 8, -4], dtype=np.int16), 20, 235)
+    canvas[440:, :] = np.clip(sand_base[None, None, :] + ripple[:, :, None], 10, 245).astype(np.uint8)
+
+    fg = seg_small != 0
+    roi = canvas[270:550, 120:400]
+    roi[fg] = head_small[fg]
+
+    q = PhotoQualityReport()
+    lms, _ = extract_profile_analysis(canvas, q)
+    assert q.side_detected and lms is not None
+
+    prn = lms.points["pronasale_side"]
+    sn = lms.points["subnasale_side"]
+    na = lms.points["nasion_side"]
+    me = lms.points["menton_side"]
+    po = lms.points["porion_side"]
+    go = lms.points["gonion_side"]
+
+    na_to_me = abs(me.y - na.y)
+    assert na_to_me >= 60.0
+    # Posterior landmarks (Porion & Gonion) must sit genuinely at ear/ramus depth, never on mid-cheek
+    assert abs(sn.x - po.x) >= 0.72 * na_to_me
+    assert abs(me.x - go.x) >= 0.45 * na_to_me
+    # Nasal tip must stay inside the head crop and never drift into skin-toned sand background
+    assert 120.0 <= prn.x <= 400.0
+

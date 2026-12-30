@@ -199,12 +199,12 @@ def extract_frontal_analysis(
     on the frontal reference image.
     """
     h, w = bgr_image.shape[:2]
-    seg = parse_face_semantics(bgr_image)
     rgb = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB)
     mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
     detector = _cached_face_landmarker()
     res = detector.detect(mp_img)
+    seg = parse_face_semantics(bgr_image)
 
     quality = PhotoQualityReport(front_detected=bool(res.face_landmarks))
     if not res.face_landmarks:
@@ -212,6 +212,25 @@ def extract_frontal_analysis(
         return None, quality, ColorimetrySignals(), seg
 
     lms = res.face_landmarks[0]
+
+    # Coarse-to-fine CelebAMask-HQ Head+Neck ROI re-parse on zoomed-out / half-body frontal portraits
+    mp_xs = [float(p.x * w) for p in lms]
+    mp_ys = [float(p.y * h) for p in lms]
+    mp_x0, mp_x1 = min(mp_xs), max(mp_xs)
+    mp_y0, mp_y1 = min(mp_ys), max(mp_ys)
+    mp_dx, mp_dy = max(20.0, mp_x1 - mp_x0), max(20.0, mp_y1 - mp_y0)
+    if (mp_dx * mp_dy) < 0.26 * float(h * w) and min(h, w) >= 240:
+        roi_w = min(w, int(round(2.25 * max(mp_dx, mp_dy))))
+        roi_h = min(h, int(round(2.35 * max(mp_dx, mp_dy))))
+        cx_f = 0.5 * (mp_x0 + mp_x1)
+        cy_f = 0.5 * (mp_y0 + mp_y1) + 0.04 * mp_dy
+        rx0 = int(np.clip(round(cx_f - 0.5 * roi_w), 0, max(0, w - roi_w)))
+        ry0 = int(np.clip(round(cy_f - 0.5 * roi_h), 0, max(0, h - roi_h)))
+        rx1, ry1 = min(w, rx0 + roi_w), min(h, ry0 + roi_h)
+        if (rx1 - rx0) >= 140 and (ry1 - ry0) >= 140:
+            seg_roi = parse_face_semantics(bgr_image[ry0:ry1, rx0:rx1])
+            if (seg_roi == CLS_SKIN).sum() >= 400:
+                seg[ry0:ry1, rx0:rx1] = seg_roi
 
     def mpxy(idx: int) -> tuple[float, float]:
         return (float(lms[idx].x * w), float(lms[idx].y * h))
@@ -699,7 +718,9 @@ def extract_frontal_analysis(
             sx = rx if is_right else lx
             occ = rocc if is_right else locc
             # Hair BEHIND the outer jaw (where sx extends at least as wide as mp_fb) is background hair, NOT jaw occlusion!
-            reaches_mp = (sx <= mp_fb[0] + 3.0) if is_right else (sx >= mp_fb[0] - 3.0)
+            reaches_mp = (sx is not None) and (
+                (sx <= mp_fb[0] + 3.0) if is_right else (sx >= mp_fb[0] - 3.0)
+            )
             if sx is not None and ((not occ) or reaches_mp) and abs(sx - mp_fb[0]) < 0.12 * w:
                 cand = np.array([sx, float(yy)])
                 d_out = float(np.dot(cand - z_pt, out_n))
@@ -744,15 +765,31 @@ def extract_frontal_analysis(
 
     # Upper-Cervical Neck Width (Diagram d_15: bare neck right below gonion/menton, above collar CLS_CLOTH!)
     gon_y_avg = 0.5 * (gonion_r_xy[1] + gonion_l_xy[1])
-    neck_y0 = int(min(h - 3, round(0.45 * gon_y_avg + 0.55 * menton_xy[1])))
+    neck_y0 = int(min(h - 3, round(0.30 * gon_y_avg + 0.70 * menton_xy[1])))
     neck_y1 = int(min(h, round(menton_xy[1] + 0.42 * mid_third_h)))
     neck_occ = True
     neck_r_xy = (gonion_r_xy[0] + 10.0, min(float(h - 4), menton_xy[1] + 14.0))
     neck_l_xy = (gonion_l_xy[0] - 10.0, min(float(h - 4), menton_xy[1] + 14.0))
-    if neck_y1 > neck_y0 + 4:
+
+    # Turtleneck / high-collar check: if clothing covers >=32% of the sub-mental zone right below menton,
+    # the cervical neck is occluded by a turtleneck/scarf (do not mistake lower jaw flanks for neck!)
+    sub_ment_y0 = int(min(h - 2, round(menton_xy[1] + 3)))
+    sub_ment_y1 = int(min(h, round(menton_xy[1] + 0.24 * mid_third_h)))
+    sub_ment_x0 = int(max(0, round(chin_r_xy[0])))
+    sub_ment_x1 = int(min(w, max(sub_ment_x0 + 4, round(chin_l_xy[0]))))
+    turtleneck_occ = (
+        sub_ment_y1 > sub_ment_y0 + 2
+        and float((seg[sub_ment_y0:sub_ment_y1, sub_ment_x0:sub_ment_x1] == CLS_CLOTH).mean()) >= 0.32
+    )
+
+    if (not turtleneck_occ) and neck_y1 > neck_y0 + 4:
         # Above menton, the chin (CLS_SKIN) sits in the middle while bare neck (CLS_NECK) flanks both sides!
-        neck_only = seg[neck_y0:neck_y1, :] == CLS_NECK
-        neck_or_chin = neck_only | (seg[neck_y0:neck_y1, :] == CLS_SKIN)
+        # Trim dark collar/shadow blur (e.g. rolled black turtleneck rim) from BiSeNet's stride-8 CLS_NECK edge
+        skin_mask_main = seg == CLS_SKIN
+        skin_med_L = float(np.median(L_full[skin_mask_main])) if skin_mask_main.sum() >= 100 else 55.0
+        neck_L_ok = L_full[neck_y0:neck_y1, :] >= max(16.0, 0.36 * skin_med_L)
+        neck_only = (seg[neck_y0:neck_y1, :] == CLS_NECK) & neck_L_ok
+        neck_or_chin = neck_only | ((seg[neck_y0:neck_y1, :] == CLS_SKIN) & neck_L_ok)
         lefts, rights, ys_n = [], [], []
         for r_rel in range(neck_y1 - neck_y0):
             r_abs = neck_y0 + r_rel

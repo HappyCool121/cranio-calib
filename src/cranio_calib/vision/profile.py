@@ -99,6 +99,12 @@ def extract_profile_analysis(
     bgr_clean = _suppress_annotation_guide_lines(bgr_image)
     seg = parse_face_semantics(bgr_clean)
 
+    # Ignore pure-white or pure-black rotated corner padding wedges
+    b_ch, g_ch, r_ch = bgr_clean[:, :, 0], bgr_clean[:, :, 1], bgr_clean[:, :, 2]
+    pad_corner = ((b_ch > 246) & (g_ch > 246) & (r_ch > 246)) | (
+        (b_ch < 4) & (g_ch < 4) & (r_ch < 4)
+    )
+
     # Optional MediaPipe near-profile prior (fires on ~60–82° profiles, None on strict 90° profiles)
     mp_lms = None
     try:
@@ -111,20 +117,90 @@ def extract_profile_analysis(
     except Exception:  # noqa: BLE001
         mp_lms = None
 
-    face_mask = np.isin(
-        seg,
-        [
-            CLS_SKIN,
-            CLS_NOSE,
-            CLS_U_LIP,
-            CLS_L_LIP,
-            CLS_MOUTH,
-            CLS_L_BROW,
-            CLS_R_BROW,
-            CLS_L_EYE,
-            CLS_R_EYE,
-        ],
-    )
+    # Coarse-to-fine 2-pass CelebAMask-HQ Head-ROI re-parse:
+    # BiSeNet (512x512 CelebAMask-HQ) loses small profile classes (CLS_EAR, CLS_BROW, CLS_U_LIP/L_LIP)
+    # and leaks onto background textures (e.g. desert sand dunes / bare torso) on zoomed-out half-body photos.
+    coarse_face_classes = [
+        CLS_SKIN,
+        CLS_NOSE,
+        CLS_U_LIP,
+        CLS_L_LIP,
+        CLS_MOUTH,
+        CLS_L_BROW,
+        CLS_R_BROW,
+        CLS_L_EYE,
+        CLS_R_EYE,
+    ]
+    coarse_feats = np.isin(
+        seg, [CLS_NOSE, CLS_U_LIP, CLS_L_LIP, CLS_L_BROW, CLS_R_BROW, CLS_L_EYE, CLS_R_EYE]
+    ) & (~pad_corner)
+    coarse_face = np.isin(seg, coarse_face_classes) & (~pad_corner)
+    if coarse_face.sum() >= 300 and min(h, w) >= 240:
+        n_cc0, lbl0, st0, _ = cv2.connectedComponentsWithStats(
+            coarse_face.astype(np.uint8), connectivity=8
+        )
+        if n_cc0 > 1:
+            best_c0 = 1 + int(np.argmax(st0[1:, cv2.CC_STAT_AREA]))
+            best_feat_area = -1
+            for cid in range(1, n_cc0):
+                c_area = int(st0[cid, cv2.CC_STAT_AREA])
+                if c_area >= 250:
+                    f_cnt = int((coarse_feats & (lbl0 == cid)).sum())
+                    if f_cnt >= 15 and c_area > best_feat_area:
+                        best_feat_area = c_area
+                        best_c0 = cid
+            cc0 = lbl0 == best_c0
+            col_h = cc0.sum(axis=0)
+            max_col_h = int(col_h.max())
+            core_cols = np.where(col_h >= max(8, int(0.22 * max_col_h)))[0]
+            if len(core_cols) >= 12:
+                x0_c, x1_c = int(core_cols[0]), int(core_cols[-1])
+                core_ys = np.where(cc0[:, x0_c : x1_c + 1].any(axis=1))[0]
+                y0_c, y1_c = int(core_ys[0]), int(core_ys[-1])
+                # If Pass-1 CLS_SKIN leaked horizontally into warm background (>62% of image width),
+                # anchor seed box around detected internal facial features (nose/brow/eye/lips) instead!
+                if (x1_c - x0_c) > int(0.62 * w) and int((coarse_feats & cc0).sum()) >= 20:
+                    fyx = np.argwhere(coarse_feats & cc0)
+                    fx0, fx1 = int(np.percentile(fyx[:, 1], 2)), int(np.percentile(fyx[:, 1], 98))
+                    fy0, fy1 = int(np.percentile(fyx[:, 0], 2)), int(np.percentile(fyx[:, 0], 98))
+                    fspan = max(45, fy1 - fy0, fx1 - fx0)
+                    x0_c = max(0, int(fx0 - 1.15 * fspan))
+                    x1_c = min(w - 1, int(fx1 + 0.45 * fspan))
+                    y0_c = max(0, int(fy0 - 0.55 * fspan))
+                    y1_c = min(h - 1, int(fy1 + 0.65 * fspan))
+                dx_c = max(30, x1_c - x0_c)
+                # Guard against bare neck/chest skin extending far below the chin on open-shirt portraits
+                if (y1_c - y0_c) > int(1.38 * dx_c):
+                    cc_feats_y = np.where(coarse_feats & cc0)[0]
+                    min_chin_y = (
+                        int(cc_feats_y.max() + 0.38 * dx_c)
+                        if len(cc_feats_y) >= 10
+                        else (y0_c + dx_c)
+                    )
+                    y1_c = min(y1_c, max(min_chin_y, y0_c + int(1.32 * dx_c)))
+                dy_c = max(30, y1_c - y0_c)
+                head_scale = max(dx_c, dy_c)
+                if (dx_c * dy_c) < 0.36 * float(h * w) or max(h, w) > int(1.85 * head_scale):
+                    roi_w = min(w, max(160, int(round(1.65 * head_scale))))
+                    roi_h = min(h, max(160, int(round(1.65 * head_scale))))
+                    cc_feat_yx = np.argwhere(coarse_feats & cc0)
+                    ant_shift = 0.0
+                    if len(cc_feat_yx) >= 15:
+                        ant_dir = 1.0 if float(np.mean(cc_feat_yx[:, 1])) >= 0.5 * (x0_c + x1_c) else -1.0
+                        ant_shift = -ant_dir * 0.10 * head_scale
+                    cx_r = 0.5 * (x0_c + x1_c) + ant_shift
+                    cy_r = 0.5 * (y0_c + y1_c) - 0.05 * head_scale
+                    rx0 = int(np.clip(round(cx_r - 0.5 * roi_w), 0, max(0, w - roi_w)))
+                    ry0 = int(np.clip(round(cy_r - 0.5 * roi_h), 0, max(0, h - roi_h)))
+                    rx1, ry1 = min(w, rx0 + roi_w), min(h, ry0 + roi_h)
+                    if (rx1 - rx0) >= 140 and (ry1 - ry0) >= 140:
+                        seg_roi = parse_face_semantics(bgr_clean[ry0:ry1, rx0:rx1])
+                        if (seg_roi == CLS_SKIN).sum() >= 400:
+                            seg_refined = np.zeros_like(seg)
+                            seg_refined[ry0:ry1, rx0:rx1] = seg_roi
+                            seg = seg_refined
+
+    face_mask = np.isin(seg, coarse_face_classes)
     nose_mask = seg == CLS_NOSE
     ulip_mask = seg == CLS_U_LIP
     llip_mask = seg == CLS_L_LIP
@@ -132,12 +208,6 @@ def extract_profile_analysis(
     brow_mask = (seg == CLS_L_BROW) | (seg == CLS_R_BROW)
     eye_mask = (seg == CLS_L_EYE) | (seg == CLS_R_EYE)
     hair_mask = seg == CLS_HAIR
-
-    # Ignore pure-white or pure-black rotated corner padding wedges
-    b_ch, g_ch, r_ch = bgr_clean[:, :, 0], bgr_clean[:, :, 1], bgr_clean[:, :, 2]
-    pad_corner = ((b_ch > 246) & (g_ch > 246) & (r_ch > 246)) | (
-        (b_ch < 4) & (g_ch < 4) & (r_ch < 4)
-    )
     face_mask = face_mask & (~pad_corner)
 
     # Fallback skin segmentation in YCrCb / Otsu space if BiSeNet misses extreme/grayscale 90° crops
@@ -298,18 +368,22 @@ def extract_profile_analysis(
                     if (not pad_corner[yy, bx]) and (not dermal_mask[yy, bx]):
                         loc_b.append(lab[yy, bx])
                 b_ref = (
-                    0.5 * np.median(np.array(loc_b), axis=0) + 0.5 * bg_med
+                    0.65 * np.median(np.array(loc_b), axis=0) + 0.35 * bg_med
                     if len(loc_b) >= 2
                     else bg_med
                 )
-                if float(np.linalg.norm(s_ref - b_ref)) < 11.0:
+                # Guard against skin-colored backgrounds (e.g., golden desert sand, warm wood/beige walls):
+                # If row-local background LAB is too close to skin LAB, trust BiSeNet's semantic mask edge
+                # and NEVER step outward (< 0) past BiSeNet's face silhouette into background pixels!
+                ch_w = np.array([0.65, 1.65, 1.65], dtype=np.float32)
+                if (
+                    float(np.linalg.norm(s_ref - b_ref)) < 18.0
+                    or float(np.linalg.norm((s_ref - b_ref) * ch_w)) < 18.5
+                ):
                     continue
 
                 found_x = None
-                # Chromaticity-weighted CIELAB distance (weights a*, b* 1.8x vs L* 0.55x) so shadowed
-                # warm skin under the columella/radix still matches dermal skin over neutral gray/dark backgrounds!
-                ch_w = np.array([0.55, 1.80, 1.80], dtype=np.float32)
-                for step in range(-8, max_inward + 1):
+                for step in range(0, max_inward + 1):
                     tx = int(xc - sign * step)
                     if tx < 2 or tx >= w - 2 or pad_corner[yy, tx]:
                         continue
@@ -322,7 +396,7 @@ def extract_profile_analysis(
                     if in_lip_band:
                         d_sk2 = min(d_sk2, float(np.linalg.norm((lab[yy, tx2] - lip_med) * ch_w)))
                     d_bg2 = float(np.linalg.norm((lab[yy, tx2] - b_ref) * ch_w))
-                    if d_sk < 0.92 * d_bg and d_sk2 < 0.95 * d_bg2:
+                    if d_sk < 0.90 * d_bg and d_sk2 < 0.94 * d_bg2:
                         found_x = float(tx)
                         break
                 if found_x is not None:
@@ -471,9 +545,12 @@ def extract_profile_analysis(
     columella_xy = pt_on_curve(0.45 * y_pronasale + 0.55 * y_subnasale, crisp=True)
 
     # 6. Supramentale (B-point concavity), Pogonion, and Menton (bounded strictly above neck!)
+    # Anchor lower-third search radii to midface anatomical span `y_stomion - y_glabella` (immune to
+    # forehead hair coverage AND immune to bare neck/chest skin exposure below open shirts!).
+    midface_span = max(28.0, float(y_stomion - y_glabella))
     sm_y0 = min(y_bot - 6, max(y_lab_inf + 3, y_llip_bot - 1))
-    sm_y1 = min(y_bot - 4, int(y_lab_inf + 0.11 * face_h))
-    sm_slice = slice(max(0, sm_y0 - y_top), min(len(ys), sm_y1 - y_top + 1))
+    sm_y1 = min(y_bot - 4, int(y_lab_inf + min(0.11 * face_h, 0.24 * midface_span)))
+    sm_slice = slice(max(0, sm_y0 - y_top), min(len(ys), max(sm_y0 - y_top + 1, sm_y1 - y_top + 1)))
     y_supramentale = (
         int(ys[sm_slice.start + int(np.argmin(proj_smooth[sm_slice]))])
         if sm_slice.stop > sm_slice.start
@@ -482,7 +559,10 @@ def extract_profile_analysis(
 
     phil_side = max(12, y_lab_sup - y_subnasale)
     pog_y0 = min(y_bot - 3, int(y_supramentale + 3))
-    pog_y1 = min(y_bot - 2, int(y_supramentale + max(2.2 * phil_side, 0.14 * face_h)))
+    pog_y1 = min(
+        y_bot - 2,
+        int(y_supramentale + min(0.15 * face_h, max(2.1 * phil_side, 0.34 * midface_span))),
+    )
     pog_slice = slice(
         max(0, pog_y0 - y_top), min(len(ys), max(pog_y0 - y_top + 1, pog_y1 - y_top + 1))
     )
@@ -494,9 +574,10 @@ def extract_profile_analysis(
     p_pogonion = pt_on_curve(y_pogonion, crisp=False)
 
     # Menton: lowest point of the anterior chin pad (never dropping down the neck!)
-    me_max_y = min(y_bot, int(y_pogonion + max(0.95 * phil_side, 0.08 * face_h)))
-    chin_band_x0 = int(p_pogonion[0] - (0.065 * face_h if facing_right else 0.015 * face_h))
-    chin_band_x1 = int(p_pogonion[0] + (0.015 * face_h if facing_right else 0.065 * face_h))
+    me_span = min(0.085 * face_h, max(0.95 * phil_side, 0.22 * midface_span))
+    me_max_y = min(y_bot, int(round(y_pogonion + me_span)))
+    chin_band_x0 = int(p_pogonion[0] - (0.14 * midface_span if facing_right else 0.03 * midface_span))
+    chin_band_x1 = int(p_pogonion[0] + (0.03 * midface_span if facing_right else 0.14 * midface_span))
     chin_band_x0 = max(0, chin_band_x0)
     chin_band_x1 = min(w, max(chin_band_x0 + 6, chin_band_x1))
     chin_yx = np.argwhere(
@@ -508,22 +589,43 @@ def extract_profile_analysis(
         menton_xy = (float(np.median(xs_at_bot)), float(int(y_pogonion) + max_cy))
     else:
         menton_xy = (
-            p_pogonion[0] - sign * 0.032 * face_h,
-            float(min(y_bot, int(y_pogonion + 0.045 * face_h))),
+            p_pogonion[0] - sign * 0.065 * midface_span,
+            float(min(y_bot, int(round(y_pogonion + 0.10 * midface_span)))),
         )
 
     # 7. Strictly Anatomically-Bounded Ear / Tragus (Porion & Articulare) & Orbitale
+    # Note: On outdoor portraits with exposed neck/chest or hair covering the forehead, `face_h`
+    # (`y_bot - y_top` of `face_mask`) is NOT a reliable scale unit! Use true anterior facial height
+    # `na_to_me = menton_xy[1] - y_nasion` AND the actual posterior cheek `CLS_SKIN` boundary!
+    na_to_me = max(35.0, float(menton_xy[1] - y_nasion))
     ear_anat = np.zeros_like(ear_raw)
-    ey_lo = max(0, int(y_glabella - 0.08 * face_h))
-    ey_hi = min(h, int(y_stomion + 0.06 * face_h))
+    ey_lo = max(0, int(y_glabella - 0.18 * na_to_me))
+    ey_hi = min(h, int(y_stomion + 0.16 * na_to_me))
     if facing_right:
-        ex_hi = int(max(10, p_pronasale[0] - 0.34 * face_h))
+        ex_hi = int(max(10, p_pronasale[0] - 0.45 * na_to_me))
         ear_anat[ey_lo:ey_hi, :ex_hi] = ear_raw[ey_lo:ey_hi, :ex_hi]
     else:
-        ex_lo = int(min(w - 10, p_pronasale[0] + 0.34 * face_h))
+        ex_lo = int(min(w - 10, p_pronasale[0] + 0.45 * na_to_me))
         ear_anat[ey_lo:ey_hi, ex_lo:] = ear_raw[ey_lo:ey_hi, ex_lo:]
 
-    if ear_anat.sum() >= 30:
+    # Measure actual posterior boundary of midface cheek skin (`CLS_SKIN` between nasion and stomion):
+    # Porion & Articulare (ear tragus) sit at the POSTERIOR edge of the cheek (where cheek skin meets
+    # pre-auricular hair/ear), NEVER halfway forward inside the cheek!
+    mid_cheek_y0 = max(0, int(y_nasion))
+    mid_cheek_y1 = min(h, max(mid_cheek_y0 + 6, int(y_stomion)))
+    post_cheek_xs: list[float] = []
+    for cy in range(mid_cheek_y0, mid_cheek_y1, 2):
+        c_xs = np.where((seg[cy] == CLS_SKIN) & (~pad_corner[cy]))[0]
+        if len(c_xs) >= 8:
+            post_cheek_xs.append(float(c_xs[0] if facing_right else c_xs[-1]))
+    post_cheek_x = (
+        float(np.percentile(post_cheek_xs, 20 if facing_right else 80))
+        if len(post_cheek_xs) >= 4
+        else (p_subnasale[0] - sign * 0.92 * na_to_me)
+    )
+    min_anat_depth = max(0.78 * na_to_me, 0.88 * abs(p_subnasale[0] - post_cheek_x))
+
+    if ear_anat.sum() >= 18:
         ear_yx = np.argwhere(ear_anat)
         porion_xy = (
             float(np.percentile(ear_yx[:, 1], 85 if facing_right else 15)),
@@ -533,15 +635,26 @@ def extract_profile_analysis(
             float(np.percentile(ear_yx[:, 1], 92 if facing_right else 8)),
             float(np.percentile(ear_yx[:, 0], 82)),
         )
-    elif mp_lms is not None:
-        tr_idx = 234 if facing_right else 454
-        porion_xy = (float(mp_lms[tr_idx].x * w), float(mp_lms[tr_idx].y * h - 0.02 * face_h))
-        articulare_xy = (float(mp_lms[tr_idx].x * w), float(mp_lms[tr_idx].y * h + 0.04 * face_h))
     else:
-        p_na_xy = pt_on_curve(y_nasion, crisp=True)
-        depth_est = max(0.36 * face_h, abs(p_pronasale[0] - p_na_xy[0]) * 3.8)
-        porion_xy = (p_subnasale[0] - sign * depth_est, float(y_nasion + 0.55 * (y_pronasale - y_nasion)))
-        articulare_xy = (porion_xy[0], float(y_pronasale + 0.30 * (y_subnasale - y_pronasale)))
+        # Check if MediaPipe tragus sits genuinely at the posterior cheek edge (not compressed onto anterior cheek!)
+        use_mp_tragus = False
+        if mp_lms is not None:
+            tr_idx = 234 if facing_right else 454
+            mp_tx = float(mp_lms[tr_idx].x * w)
+            if abs(p_subnasale[0] - mp_tx) >= 0.82 * min_anat_depth:
+                use_mp_tragus = True
+                porion_xy = (mp_tx, float(mp_lms[tr_idx].y * h - 0.04 * na_to_me))
+                articulare_xy = (mp_tx, float(mp_lms[tr_idx].y * h + 0.08 * na_to_me))
+        if not use_mp_tragus:
+            p_na_xy = pt_on_curve(y_nasion, crisp=True)
+            depth_est = max(min_anat_depth, abs(p_pronasale[0] - p_na_xy[0]) * 4.2)
+            # Anchor directly to observed posterior cheek-to-ear/hair boundary when clearly visible
+            if abs(p_subnasale[0] - post_cheek_x) >= 0.72 * na_to_me:
+                tragus_x = post_cheek_x
+            else:
+                tragus_x = p_subnasale[0] - sign * depth_est
+            porion_xy = (tragus_x, float(y_nasion + 0.45 * (y_pronasale - y_nasion)))
+            articulare_xy = (tragus_x + sign * 0.02 * na_to_me, float(y_pronasale + 0.35 * (y_subnasale - y_pronasale)))
 
     if eye_mask.sum() > 15:
         eye_yx = np.argwhere(eye_mask)
