@@ -676,9 +676,9 @@ metrics:
     required_view: front
     modality: geometric
     measurement_key: eye_to_eyebrow_ratio
-    ideal_range: [0.35, 0.80]
+    ideal_range: [0.00, 0.72]
     unit: "×"
-    ideal_anchor: "Low-set brows close to upper lid crease (< 0.8× eye height) without ptosis"
+    ideal_anchor: "Low-set brows close to upper lid crease (< 0.72× eye height) without ptosis"
   - id: harm_brow_ridge_inclination_angle
     name: "Brow Ridge Inclination Angle"
     pillar: HARM
@@ -696,7 +696,7 @@ metrics:
     required_view: front
     modality: geometric
     measurement_key: facial_thirds_max_dev_pct
-    ideal_range: [0.0, 1.2]
+    ideal_range: [0.0, 2.8]
     unit: "% dev"
     ideal_anchor: "Upper 30.0–32.0%, Middle 31.4–33.4%, Lower 33.9–37.0% of hairline-to-menton height"
   - id: harm_nasofrontal_angle
@@ -846,7 +846,7 @@ metrics:
     required_view: front
     modality: geometric
     measurement_key: cheekbone_setness_pct
-    ideal_range: [68.0, 92.0]
+    ideal_range: [80.0, 99.0]
     unit: "%"
     ideal_anchor: "High-set malar apex positioned near inferior orbital rim / lower eye level"
   - id: harm_face_length_ratio

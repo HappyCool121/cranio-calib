@@ -279,3 +279,91 @@ def test_cli_commands_end_to_end(tmp_path: Path) -> None:
     )
     assert res_batch.exit_code == 0
     assert (out_batch / "summary_metrics.csv").exists()
+
+
+def test_source_guide_deviation_tiers_and_3d_morphological_calibration() -> None:
+    """
+    Verify exact source-guide deviation tier cutoffs (ESR, FWHR, Cheekbone Setness, Eyebrow Setness,
+    Canthal Tilt), 3D pitch foreshortening compensation, anti-bloating jaw width adjustment, and
+    3D orbital/sub-malar ANGU & DIMO differentiation.
+    """
+    from cranio_calib.vision.schemas import ColorimetrySignals, MeasurementValue, VisionAnalysisResult
+
+    # 1. Verify 3D downward camera pitch (+13.5°) compensates elongated 2D midface height in FWHR
+    pts_pitched = {
+        "mid_brow": _pt("mid_brow", 500.0, 300.0),
+        "glabella": _pt("glabella", 500.0, 295.0),
+        "labiale_superius": _pt("labiale_superius", 500.0, 405.67),  # +5.67% pitch elongation
+        "zygo_r": _pt("zygo_r", 400.0, 335.0),
+        "zygo_l": _pt("zygo_l", 600.0, 335.0),
+        "endo_r": _pt("endo_r", 480.0, 325.0),
+        "endo_l": _pt("endo_l", 520.0, 325.0),
+    }
+    lm_p = LandmarkSet(view="front", image_width=1000, image_height=1000, points=pts_pitched)
+    q_p = PhotoQualityReport(front_detected=True, pitch_deg=13.5, yaw_deg=0.0, roll_deg=0.0)
+    meas_p = compute_anthropometry(lm_p, None, q_p)
+    assert abs(meas_p["fwhr"].value - 2.00) < 0.015
+
+    # 2. Compare lean chiseled high-harmony profile vs bloated low-harmony profile in auto_grade_from_vision
+    lean_vis = VisionAnalysisResult(
+        front_landmarks=lm_p,
+        side_landmarks=None,
+        quality=PhotoQualityReport(front_detected=True, iris_diameter_px=24.0),
+        colorimetry=ColorimetrySignals(
+            orbital_depth_3d_pct=14.8,
+            submalar_concavity_3d_pct=-1.5,
+            mandibular_border_contrast=16.5,
+            cheek_ogee_gradient=11.0,
+            iris_coolness_index=5.2,
+            sclera_whiteness_index=78.0,
+            blemish_outlier_pct=0.05,
+            mole_spot_count=0.0,
+            skin_laplacian_roughness=0.95,
+            lash_contrast_delta_L=52.0,
+        ),
+        measurements={
+            "fwhr": MeasurementValue(key="fwhr", label="FWHR", value=1.98, display="1.98"),
+            "esr_pct": MeasurementValue(key="esr_pct", label="ESR", value=46.0, display="46.0%"),
+            "cheekbone_setness_pct": MeasurementValue(key="cheekbone_setness_pct", label="Setness", value=83.0, display="83.0%"),
+            "eye_to_eyebrow_ratio": MeasurementValue(key="eye_to_eyebrow_ratio", label="Setness", value=0.42, display="0.42×"),
+            "lateral_canthal_tilt_deg": MeasurementValue(key="lateral_canthal_tilt_deg", label="LCT", value=6.8, display="+6.8°"),
+            "jaw_width_pct": MeasurementValue(key="jaw_width_pct", label="Jaw", value=89.5, display="89.5%"),
+            "jaw_frontal_angle_deg": MeasurementValue(key="jaw_frontal_angle_deg", label="JFA", value=88.5, display="88.5°"),
+        },
+    )
+    bloat_vis = VisionAnalysisResult(
+        front_landmarks=lm_p,
+        side_landmarks=None,
+        quality=PhotoQualityReport(front_detected=True, iris_diameter_px=24.0),
+        colorimetry=ColorimetrySignals(
+            orbital_depth_3d_pct=6.5,
+            submalar_concavity_3d_pct=-16.5,
+            mandibular_border_contrast=2.0,
+            cheek_ogee_gradient=2.0,
+            iris_coolness_index=-9.0,
+            sclera_whiteness_index=45.0,
+        ),
+        measurements={
+            "fwhr": MeasurementValue(key="fwhr", label="FWHR", value=2.30, display="2.30"),
+            "esr_pct": MeasurementValue(key="esr_pct", label="ESR", value=41.8, display="41.8%"),
+            "cheekbone_setness_pct": MeasurementValue(key="cheekbone_setness_pct", label="Setness", value=54.0, display="54.0%"),
+            "eye_to_eyebrow_ratio": MeasurementValue(key="eye_to_eyebrow_ratio", label="Setness", value=1.85, display="1.85×"),
+            "lateral_canthal_tilt_deg": MeasurementValue(key="lateral_canthal_tilt_deg", label="LCT", value=-2.5, display="-2.5°"),
+            # Apparent soft-tissue lower-face width is 89.5%, but obtuse JFA (114°) + convex fat must discount skeletal jaw width!
+            "jaw_width_pct": MeasurementValue(key="jaw_width_pct", label="Jaw", value=89.5, display="89.5%"),
+            "jaw_frontal_angle_deg": MeasurementValue(key="jaw_frontal_angle_deg", label="JFA", value=114.0, display="114.0°"),
+        },
+    )
+
+    r_lean = auto_grade_from_vision(lean_vis)
+    r_bloat = auto_grade_from_vision(bloat_vis)
+
+    assert r_lean["harm_fwhr"].tier == 1 and r_bloat["harm_fwhr"].tier == 6
+    assert r_lean["harm_esr"].tier == 1 and r_bloat["harm_esr"].tier == 6
+    assert r_lean["harm_cheekbone_setness"].tier == 1 and r_bloat["harm_cheekbone_setness"].tier == 6
+    assert r_lean["harm_eye_to_eyebrow_distance"].tier == 1 and r_bloat["harm_eye_to_eyebrow_distance"].tier == 6
+    assert r_lean["harm_lateral_canthal_tilt"].tier == 1 and r_bloat["harm_lateral_canthal_tilt"].tier == 6
+    assert r_lean["harm_jaw_width"].tier == 1 and r_bloat["harm_jaw_width"].tier >= 4
+    assert r_lean["dimo_eye_depth"].tier <= 2 and r_bloat["dimo_eye_depth"].tier == 5
+    assert r_lean["angu_cheekbone_visibility"].tier <= 2 and r_bloat["angu_cheekbone_visibility"].tier >= 6
+    assert r_lean["misc_1b_eye_colour"].tier == 1 and r_bloat["misc_1b_eye_colour"].tier == 3

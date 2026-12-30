@@ -56,7 +56,20 @@ def build_grounded_prompt_packet(
         lines.append("- **Detected Photo Limitations**: None")
 
     lines.append("")
-    lines.append("## 0B. Exact Local CV Anthropometric Measurements")
+    lines.append("## 0B. Exact Local CV Anthropometric Measurements & 3D/CIELAB Telemetry")
+    lines.append("")
+    col = vision.colorimetry
+    lines.append(
+        f"- **3D Pose-Normalized Depth & Leanness Signals**: `Orbital Eye Depth = {col.orbital_depth_3d_pct:.2f}% bizygo`, "
+        f"`Midface 3D Projection = {col.midface_projection_3d_pct:.1f}%`, "
+        f"`Sub-Malar Ogee Concavity = {col.submalar_concavity_3d_pct:+.2f}%`, "
+        f"`Mandibular Border ΔL* = {col.mandibular_border_contrast:+.1f}`"
+    )
+    lines.append(
+        f"- **White-Balanced CIELAB Dermal & Colouring Telemetry**: `Skin L*a*b* = ({col.skin_L:.1f}, {col.skin_a:.1f}, {col.skin_b:.1f}) | ITA = {col.skin_ita_deg:.1f}°`, "
+        f"`Erythema Outliers = {col.blemish_outlier_pct:.2f}%`, `Dark Mole Spots = {int(col.mole_spot_count)}`, "
+        f"`Iris Coolness Index = {col.iris_coolness_index:+.1f}`, `Sclera Purity = {col.sclera_whiteness_index:.1f}/100`"
+    )
     lines.append("")
     lines.append("| Measurement | View | Measured Value | Rubric Ideal Anchor |")
     lines.append("| :--- | :---: | :--- | :--- |")

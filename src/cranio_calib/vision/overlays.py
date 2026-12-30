@@ -39,22 +39,27 @@ def render_front_overlay(
     lw = max(1, int(round(min(h, w) / 480.0)))
     rad = max(3, int(round(min(h, w) / 220.0)))
 
-    # Draw transverse width lines
+    # Draw transverse width lines with right-hand pill collision avoidance
     width_guides = [
         ("temp_r", "temp_l", (210, 180, 90), "bitemporal_width_pct", "Temple"),
         ("zygo_r", "zygo_l", (0, 230, 180), "fwhr", "FWHR"),
-        ("gonion_r", "gonion_l", (80, 200, 255), "jaw_width_pct", "Jaw"),
-        ("neck_r", "neck_l", (170, 140, 255), "neck_width_pct", "Neck"),
         ("alar_r", "alar_l", (255, 190, 80), "nose_to_bizygo_ratio", "Alar"),
         ("cheilion_r", "cheilion_l", (140, 130, 255), "mouth_to_nose_ratio", "Mouth"),
+        ("gonion_r", "gonion_l", (80, 200, 255), "jaw_width_pct", "Jaw"),
+        ("neck_r", "neck_l", (170, 140, 255), "neck_width_pct", "Neck"),
     ]
+    used_pill_ys: list[int] = []
     for kr, kl, color, mkey, prefix in width_guides:
         pr, pl = front.xy(kr), front.xy(kl)
         if pr and pl:
             cv2.line(out, _ipt(pr), _ipt(pl), color, lw, cv2.LINE_AA)
             mv = measurements.get(mkey)
             if mv and not mv.occluded:
-                _draw_pill_label(out, f"{prefix}: {mv.display}", (_ipt(pl)[0] + 8, _ipt(pl)[1] + 4), color)
+                py = _ipt(pl)[1] + 4
+                while any(abs(py - uy) < 22 for uy in used_pill_ys):
+                    py += 22
+                used_pill_ys.append(py)
+                _draw_pill_label(out, f"{prefix}: {mv.display}", (_ipt(pl)[0] + 8, py), color)
 
     # Facial midline and vertical thirds ticks
     mid_keys = ["trichion", "glabella", "nasion", "subnasale", "labiale_superius", "labiale_inferius", "menton"]
