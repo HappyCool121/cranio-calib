@@ -9,6 +9,7 @@ from typing import Any
 
 import cv2
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 import numpy as np
@@ -149,6 +150,12 @@ def create_app() -> FastAPI:
         title="CranioCalib Local Research Studio",
         version="0.1.0",
         description="Local CV landmark + monotonic 96-metric craniofacial calibration studio",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
 
     if STATIC_DIR.exists():

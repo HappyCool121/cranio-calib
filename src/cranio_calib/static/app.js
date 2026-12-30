@@ -294,9 +294,16 @@ function renderCanvases() {
       sCanvas.classList.remove("hidden");
       drawInteractiveLandmarkCanvas(sCanvas, state.sideImgObj, state.session.vision.side_landmarks, "side");
     }
+  } else if (state.sideImgObj) {
+    sCanvas.classList.add("hidden");
+    sEmpty.classList.add("hidden");
+    sImg.src = state.session.side_raw_url;
+    sImg.classList.remove("hidden");
   } else {
     sCanvas.classList.add("hidden");
     sImg.classList.add("hidden");
+    sEmpty.textContent =
+      "No Side Profile image selected — choose a file in '2. Lateral Side Profile' above (Rule 4 neutral fallback active for side-only metrics)";
     sEmpty.classList.remove("hidden");
   }
 }
@@ -574,6 +581,15 @@ el("btnLoadDemo").addEventListener("click", async () => {
     showBanner(err.message, true);
   } finally {
     el("btnLoadDemo").disabled = false;
+  }
+});
+
+// Auto-run analysis when Side Profile is selected if Front View is already chosen
+el("sideInput").addEventListener("change", () => {
+  if (el("sideInput").files[0] && el("frontInput").files[0]) {
+    el("analyzeForm").requestSubmit();
+  } else if (el("sideInput").files[0] && !el("frontInput").files[0]) {
+    showBanner("Side Profile selected — now choose '1. Neutral Front View' and click Run Local CV Analysis.");
   }
 });
 

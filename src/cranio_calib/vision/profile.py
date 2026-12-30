@@ -63,9 +63,28 @@ def extract_profile_analysis(
     llip_mask = seg == CLS_L_LIP
     ear_mask = (seg == CLS_L_EAR) | (seg == CLS_R_EAR)
     brow_mask = (seg == CLS_L_BROW) | (seg == CLS_R_BROW)
-    neck_mask = seg == CLS_NECK
+    eye_mask = (seg == CLS_L_EYE) | (seg == CLS_R_EYE)
+    hair_mask = seg == 17  # CLS_HAIR
 
-    if face_mask.sum() < 500 or nose_mask.sum() < 40:
+    # Fallback skin segmentation in YCrCb space if BiSeNet misses extreme/grayscale 90° profile crops
+    if face_mask.sum() < 500:
+        ycrcb = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2YCrCb)
+        cr, cb = ycrcb[:, :, 1], ycrcb[:, :, 2]
+        skin_ycrcb = (cr >= 130) & (cr <= 178) & (cb >= 75) & (cb <= 130)
+        if skin_ycrcb.sum() >= 500:
+            face_mask = skin_ycrcb
+        else:
+            # Foreground Otsu fallback relative to border background luminance
+            gray_bg = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
+            border_val = float(
+                np.median(
+                    np.concatenate([gray_bg[0, :], gray_bg[:, 0], gray_bg[:, -1]])
+                )
+            )
+            diff_bg = np.abs(gray_bg.astype(np.float32) - border_val)
+            face_mask = diff_bg > max(14.0, float(np.percentile(diff_bg, 55)))
+
+    if face_mask.sum() < 300:
         quality.side_detected = False
         quality.photo_limitations.append(
             "Side profile silhouette could not be segmented cleanly; side metrics assigned neutral fallback"
@@ -81,21 +100,48 @@ def extract_profile_analysis(
         face_mask = cc_labels == best_cc
 
     face_yx = np.argwhere(face_mask)
-    nose_yx = np.argwhere(nose_mask & face_mask)
-    if len(nose_yx) < 20:
-        nose_yx = np.argwhere(nose_mask)
-
     face_cx = float(np.mean(face_yx[:, 1]))
-    nose_cx = float(np.mean(nose_yx[:, 1]))
-
-    # Determine facing direction: if nose centroid is to the right of face centroid -> facing right (+1)
-    facing_right = nose_cx >= face_cx
-    sign = 1.0 if facing_right else -1.0
-    facing_label = "right" if facing_right else "left"
-
     y_top = int(np.min(face_yx[:, 0]))
     y_bot = int(np.max(face_yx[:, 0]))
     face_h = max(20, y_bot - y_top)
+
+    # Multi-signal facing direction vote (+ = facing right, - = facing left)
+    # Works reliably even when BiSeNet assigns 0 pixels to CLS_NOSE on strict 90° lateral profiles!
+    nose_yx = np.argwhere(nose_mask & face_mask)
+    if len(nose_yx) < 15:
+        nose_yx = np.argwhere(nose_mask)
+
+    dir_vote = 0.0
+    if len(nose_yx) >= 15:
+        dir_vote += 3.0 * np.sign(float(np.mean(nose_yx[:, 1])) - face_cx)
+
+    ant_feats = ulip_mask | llip_mask | eye_mask | brow_mask
+    if ant_feats.sum() >= 20:
+        dir_vote += 2.0 * np.sign(float(np.mean(np.argwhere(ant_feats)[:, 1])) - face_cx)
+
+    post_feats = hair_mask | ear_mask
+    if post_feats.sum() >= 40:
+        # Hair and ear sit posteriorly (opposite the facing direction)
+        dir_vote -= 1.5 * np.sign(float(np.mean(np.argwhere(post_feats)[:, 1])) - face_cx)
+
+    if abs(dir_vote) < 0.5:
+        # Silhouette nasal protrusion comparison between right edge and left edge in midface band
+        mid_y0 = y_top + int(0.28 * face_h)
+        mid_y1 = y_top + int(0.68 * face_h)
+        right_xs, left_xs = [], []
+        for yy in range(mid_y0, min(y_bot, mid_y1)):
+            xs = np.where(face_mask[yy])[0]
+            if len(xs) > 4:
+                right_xs.append(float(xs[-1]))
+                left_xs.append(float(xs[0]))
+        if right_xs:
+            r_prom = max(right_xs) - np.median(right_xs)
+            l_prom = np.median(left_xs) - min(left_xs)
+            dir_vote += 1.0 if r_prom >= l_prom else -1.0
+
+    facing_right = dir_vote >= 0.0
+    sign = 1.0 if facing_right else -1.0
+    facing_label = "right" if facing_right else "left"
 
     # Build anterior profile curve x_ant[y] for y in [y_top..y_bot]
     ys = np.arange(y_top, y_bot + 1)
@@ -125,11 +171,19 @@ def extract_profile_analysis(
         curve = x_crisp if crisp else x_smooth
         return (float(curve[yi - y_top]), float(yi))
 
-    eye_mask = (seg == CLS_L_EYE) | (seg == CLS_R_EYE)
-
     # 1. Pronasale (nasal tip): maximum anterior projection within nose vertical range
-    ny_min = int(np.percentile(nose_yx[:, 0], 5))
-    ny_max = int(np.percentile(nose_yx[:, 0], 98))
+    # Falls back to midface anatomical band [25%..66% of face_h] when BiSeNet merges 90° profile nose into CLS_SKIN!
+    if len(nose_yx) >= 20:
+        ny_min = int(np.percentile(nose_yx[:, 0], 5))
+        ny_max = int(np.percentile(nose_yx[:, 0], 98))
+    else:
+        ny_min = y_top + int(0.26 * face_h)
+        ny_max = y_top + int(0.65 * face_h)
+        if eye_mask.sum() > 15:
+            ny_min = max(ny_min, int(np.median(np.argwhere(eye_mask)[:, 0])))
+        if ulip_mask.sum() > 15:
+            ny_max = min(ny_max, int(np.percentile(np.argwhere(ulip_mask)[:, 0], 15)) - 2)
+        ny_max = max(ny_min + 6, ny_max)
     prn_slice = slice(max(0, ny_min - y_top), min(len(ys), ny_max - y_top + 1))
     prn_rel = int(np.argmax(proj[prn_slice]))
     y_pronasale = int(ys[prn_slice.start + prn_rel])

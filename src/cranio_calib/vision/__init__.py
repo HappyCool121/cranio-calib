@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image, ImageOps
 
 from cranio_calib.vision.frontal import extract_frontal_analysis
 from cranio_calib.vision.geometry import compute_anthropometry
@@ -20,14 +22,24 @@ from cranio_calib.vision.schemas import (
 
 
 def load_bgr_image(path_or_bytes: str | Path | bytes) -> np.ndarray:
-    if isinstance(path_or_bytes, (bytes, bytearray)):
-        arr = np.frombuffer(path_or_bytes, dtype=np.uint8)
-        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    else:
-        img = cv2.imread(str(path_or_bytes), cv2.IMREAD_COLOR)
-    if img is None:
-        raise ValueError("Could not decode input image")
-    return img
+    """Decode an image into BGR uint8 while honoring smartphone EXIF orientation tags."""
+    try:
+        if isinstance(path_or_bytes, (bytes, bytearray)):
+            pil_img = Image.open(BytesIO(path_or_bytes))
+        else:
+            pil_img = Image.open(Path(path_or_bytes))
+        pil_img = ImageOps.exif_transpose(pil_img)
+        rgb = np.asarray(pil_img.convert("RGB"), dtype=np.uint8)
+        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    except Exception:  # noqa: BLE001
+        if isinstance(path_or_bytes, (bytes, bytearray)):
+            arr = np.frombuffer(path_or_bytes, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        else:
+            img = cv2.imread(str(path_or_bytes), cv2.IMREAD_COLOR)
+        if img is None:
+            raise ValueError("Could not decode input image")
+        return img
 
 
 def analyze_images(
