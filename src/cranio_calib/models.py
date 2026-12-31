@@ -22,6 +22,24 @@ BISENET_ONNX_URLS = [
 ]
 
 DEFAULT_LOCAL_VLM_REPO = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
+VALID_LANDMARK_BACKENDS = ("heuristic", "hybrid", "neural")
+
+_PROFILE_CEPH_SESSION_CACHE: tuple[float, ort.InferenceSession] | None = None
+
+
+def get_landmark_backend() -> str:
+    raw = os.environ.get("CRANIO_CALIB_LANDMARK_BACKEND", "hybrid").strip().lower()
+    return raw if raw in VALID_LANDMARK_BACKENDS else "hybrid"
+
+
+def get_profile_ceph_onnx_path() -> Path:
+    override = os.environ.get("CRANIO_CALIB_PROFILE_ONNX")
+    if override:
+        return Path(override)
+    v2 = get_model_cache_dir() / "profile_ceph_v2.onnx"
+    if v2.exists() and v2.stat().st_size >= 100_000:
+        return v2
+    return get_model_cache_dir() / "profile_ceph_v1.onnx"
 
 
 class ModelAssetStatus(BaseModel):
@@ -108,13 +126,16 @@ def get_models_status(vlm_repo: str = DEFAULT_LOCAL_VLM_REPO) -> list[ModelAsset
     cache_dir = get_model_cache_dir()
     mp_path = cache_dir / "face_landmarker.task"
     bi_path = cache_dir / "bisenet_resnet18.onnx"
+    pc_path = get_profile_ceph_onnx_path()
 
     mp_cached = mp_path.exists() and mp_path.stat().st_size >= 1_500_000
     bi_cached = bi_path.exists() and bi_path.stat().st_size >= 20_000_000
+    pc_cached = pc_path.exists() and pc_path.stat().st_size >= 500_000
     providers = ort.get_available_providers()
     preferred_provider = (
         "CoreMLExecutionProvider" if "CoreMLExecutionProvider" in providers else "CPUExecutionProvider"
     )
+    active_backend = get_landmark_backend()
 
     mlx_installed = importlib.util.find_spec("mlx_vlm") is not None
     vlm_cached, vlm_dir, vlm_mb = _check_hf_cached_repo(vlm_repo)
@@ -150,6 +171,20 @@ def get_models_status(vlm_repo: str = DEFAULT_LOCAL_VLM_REPO) -> list[ModelAsset
             detail=f"ONNX Runtime ({preferred_provider}) for hairline/trichion, neck width, ears, lateral silhouette, and CIELAB skin masks",
         ),
         ModelAssetStatus(
+            key="profile_ceph_onnx",
+            name="Side-Profile 17-Point Cephalometric DSNT Landmarker (MobileNetV3-Small ONNX)",
+            kind="cv_landmarks_neural",
+            cached=pc_cached,
+            path=str(pc_path) if pc_cached else None,
+            size_mb=round(pc_path.stat().st_size / (1024 * 1024), 2) if pc_cached else None,
+            runtime_ready=pc_cached,
+            detail=(
+                f"Trained sub-pixel 17-pt + Rule-4 occlusion ONNX active (backend={active_backend})"
+                if pc_cached
+                else f"Optional neural profile refiner not cached yet (backend={active_backend}; heuristic fallback active)"
+            ),
+        ),
+        ModelAssetStatus(
             key="local_mlx_vlm",
             name=f"Apple MLX Local VLM ({vlm_repo})",
             kind="optional_local_vlm",
@@ -170,3 +205,16 @@ def load_bisenet_session() -> ort.InferenceSession:
     if "CoreMLExecutionProvider" in avail and os.environ.get("CRANIO_CALIB_USE_COREML") == "1":
         providers = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
     return ort.InferenceSession(str(onnx_path), providers=providers)
+
+
+def load_profile_ceph_session() -> ort.InferenceSession | None:
+    global _PROFILE_CEPH_SESSION_CACHE  # noqa: PLW0603
+    onnx_path = get_profile_ceph_onnx_path()
+    if not onnx_path.exists() or onnx_path.stat().st_size < 100_000:
+        return None
+    mtime = onnx_path.stat().st_mtime
+    if _PROFILE_CEPH_SESSION_CACHE is not None and _PROFILE_CEPH_SESSION_CACHE[0] == mtime:
+        return _PROFILE_CEPH_SESSION_CACHE[1]
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    _PROFILE_CEPH_SESSION_CACHE = (mtime, sess)
+    return sess

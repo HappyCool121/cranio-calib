@@ -38,3 +38,11 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+train = [
+    "huggingface-hub>=1.0.0",
+    "onnx>=1.17.0",
+    "onnxscript>=0.2.0",
+    "pyarrow>=18.0.0",
+    "torch>=2.5.0",
+    "torchvision>=0.20.0",
+]

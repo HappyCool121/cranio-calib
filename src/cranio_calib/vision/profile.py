@@ -407,8 +407,8 @@ def extract_profile_analysis(
     # Initial Pronasale & Glabella vertical estimates so we can smooth any eyelash/brow spikes in orbital band
     proj_init = sign * _smooth_1d(x_med, ksize=5)
     if len(nose_yx) >= 20:
-        ny_min = int(np.percentile(nose_yx[:, 0], 5))
-        ny_max = int(np.percentile(nose_yx[:, 0], 98))
+        ny_min = max(y_top, int(np.percentile(nose_yx[:, 0], 5)))
+        ny_max = min(y_bot, max(ny_min + 4, int(np.percentile(nose_yx[:, 0], 98))))
     else:
         ny_min = y_top + int(0.26 * face_h)
         ny_max = y_top + int(0.65 * face_h)
@@ -418,8 +418,14 @@ def extract_profile_analysis(
             ny_max = min(ny_max, int(np.percentile(np.argwhere(ulip_mask)[:, 0], 15)) - 2)
         ny_max = max(ny_min + 6, ny_max)
 
-    prn_slice = slice(max(0, ny_min - y_top), min(len(ys), ny_max - y_top + 1))
-    y_prn_est = int(ys[prn_slice.start + int(np.argmax(proj_init[prn_slice]))])
+    p_i0 = int(np.clip(ny_min - y_top, 0, max(0, len(ys) - 2)))
+    p_i1 = int(np.clip(ny_max - y_top + 1, p_i0 + 1, len(ys)))
+    prn_slice = slice(p_i0, p_i1)
+    y_prn_est = (
+        int(ys[prn_slice.start + int(np.argmax(proj_init[prn_slice]))])
+        if prn_slice.stop > prn_slice.start
+        else int(y_top + 0.45 * face_h)
+    )
 
     if brow_mask.sum() > 20:
         brow_ys = np.argwhere(brow_mask)[:, 0]
@@ -444,7 +450,11 @@ def extract_profile_analysis(
         return (float(curve[yi - y_top]), float(yi))
 
     # 1. Pronasale (nasal tip)
-    y_pronasale = int(ys[prn_slice.start + int(np.argmax(proj_crisp[prn_slice]))])
+    y_pronasale = (
+        int(ys[prn_slice.start + int(np.argmax(proj_crisp[prn_slice]))])
+        if prn_slice.stop > prn_slice.start
+        else y_prn_est
+    )
     p_pronasale = pt_on_curve(y_pronasale, crisp=True)
 
     # 2. Glabella & Superior Forehead
@@ -786,13 +796,14 @@ def extract_profile_analysis(
     add_pt("porion_side", "Porion (Frankfort Rear)", porion_xy, "frankfort")
     add_pt("orbitale_side", "Orbitale (Frankfort Front)", orbitale_xy, "frankfort")
 
-    return (
-        LandmarkSet(
-            view="side",
-            image_width=w,
-            image_height=h,
-            facing=facing_label,
-            points=pts,
-        ),
-        seg,
+    heuristic_lm = LandmarkSet(
+        view="side",
+        image_width=w,
+        image_height=h,
+        facing=facing_label,
+        points=pts,
     )
+    from cranio_calib.vision.neural_refine import maybe_refine_profile_landmarks
+
+    final_lm = maybe_refine_profile_landmarks(bgr_clean, heuristic_lm, seg)
+    return (final_lm, seg)
