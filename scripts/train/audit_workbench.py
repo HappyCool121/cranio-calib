@@ -272,6 +272,29 @@ def render_single_panel(rec: dict[str, Any], panel_size: int = 720) -> np.ndarra
         rm = meas["ramus_to_mandible_ratio"].display
         line2 = f"NFA:{nfa} | NLA:{nla} | Gon:{gon} | R/M:{rm} | Occ:{len(occ_list)}"
     else:
+        for a_k, b_k, lcol in (
+            ("temp_r", "temp_l", (190, 155, 95)),
+            ("zygo_r", "zygo_l", (195, 195, 85)),
+            ("zygo_r", "gonion_r", (95, 210, 130)),
+            ("gonion_r", "chin_r", (95, 210, 130)),
+            ("chin_r", "menton", (95, 210, 130)),
+            ("menton", "chin_l", (95, 210, 130)),
+            ("chin_l", "gonion_l", (95, 210, 130)),
+            ("gonion_l", "zygo_l", (95, 210, 130)),
+            ("neck_r", "neck_l", (215, 130, 225)),
+            ("trichion", "glabella", (120, 175, 230)),
+        ):
+            pa, pb = lm.points.get(a_k), lm.points.get(b_k)
+            if pa and pb:
+                cv2.line(canvas, to_px(pa.x, pa.y), to_px(pb.x, pb.y), lcol, 1, cv2.LINE_AA)
+
+        for extra_k in ("ear_top_r", "ear_bot_r", "ear_top_l", "ear_bot_l"):
+            ep = lm.points.get(extra_k)
+            if ep is not None:
+                ecx, ecy = to_px(ep.x, ep.y)
+                ecol = (45, 120, 235) if ep.occluded else (120, 225, 180)
+                cv2.circle(canvas, (ecx, ecy), 3, ecol, 1, cv2.LINE_AA)
+
         for k, tag in FRONT_AUDIT_TAGS.items():
             p = lm.points.get(k)
             if p is None:
@@ -280,8 +303,12 @@ def render_single_panel(rec: dict[str, Any], panel_size: int = 720) -> np.ndarra
             col = (50, 140, 255) if p.occluded else (60, 255, 210)
             _draw_hollow_reticle(canvas, cx, cy, col, occluded=p.occluded)
             lbl = f"{tag}*" if p.occluded else tag
-            cv2.putText(canvas, lbl, (cx + 7, cy + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.32, (15, 18, 22), 2, cv2.LINE_AA)
-            cv2.putText(canvas, lbl, (cx + 7, cy + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.32, col, 1, cv2.LINE_AA)
+            is_right_outer = k in ("temp_r", "zygo_r", "gonion_r", "chin_r", "neck_r", "ear_outer_r", "alar_r")
+            tx = (cx - 38) if is_right_outer else (cx + 7)
+            tx = int(np.clip(tx, ox + 2, panel_size - 42))
+            ty = int(np.clip(cy + 4, oy + 11, panel_size - 5))
+            cv2.putText(canvas, lbl, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.31, (15, 18, 22), 2, cv2.LINE_AA)
+            cv2.putText(canvas, lbl, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.31, col, 1, cv2.LINE_AA)
 
         meas = compute_anthropometry(lm, None, PhotoQualityReport(front_detected=True))
         line2 = (

@@ -7,10 +7,15 @@ from typing import Any
 import cv2
 import numpy as np
 
-from cranio_calib.models import get_landmark_backend, load_profile_ceph_session
-from cranio_calib.vision.schemas import LandmarkPoint, LandmarkSet
+from cranio_calib.models import (
+    get_landmark_backend,
+    load_frontal_boundary_session,
+    load_profile_ceph_session,
+)
+from cranio_calib.vision.schemas import LandmarkPoint, LandmarkSet, PhotoQualityReport
 from cranio_calib.vision.segmentation import (
     CLS_CLOTH,
+    CLS_EARRING,
     CLS_HAIR,
     CLS_HAT,
     CLS_L_BROW,
@@ -18,6 +23,7 @@ from cranio_calib.vision.segmentation import (
     CLS_L_EYE,
     CLS_L_LIP,
     CLS_MOUTH,
+    CLS_NECK,
     CLS_NOSE,
     CLS_R_BROW,
     CLS_R_EAR,
@@ -394,5 +400,593 @@ def maybe_refine_profile_landmarks(
         image_width=heuristic_lm.image_width,
         image_height=heuristic_lm.image_height,
         facing=heuristic_lm.facing,
+        points=new_pts,
+    )
+
+
+# ==================== FRONTAL 22-POINT BOUNDARY RESIDUAL & OCCLUSION REFINER ====================
+
+FRONTAL_ROI_SIZE = 384
+
+FRONTAL_BOUNDARY_SPECS: list[tuple[str, str, str]] = [
+    ("trichion", "Trichion (Hairline)", "midline"),
+    ("menton", "Menton", "jaw"),
+    ("temp_r", "Temple (R)", "upper_face"),
+    ("temp_l", "Temple (L)", "upper_face"),
+    ("zygo_r", "Zygion / Cheekbone (R)", "midface"),
+    ("zygo_l", "Zygion / Cheekbone (L)", "midface"),
+    ("gonion_r", "Gonion (R)", "jaw"),
+    ("gonion_l", "Gonion (L)", "jaw"),
+    ("chin_r", "Chin Pad Corner (R)", "jaw"),
+    ("chin_l", "Chin Pad Corner (L)", "jaw"),
+    ("neck_r", "Neck Border (R)", "neck"),
+    ("neck_l", "Neck Border (L)", "neck"),
+    ("alar_r", "Alar Wing (R)", "nose"),
+    ("alar_l", "Alar Wing (L)", "nose"),
+    ("ear_outer_r", "Ear Outer (R)", "ears"),
+    ("ear_outer_l", "Ear Outer (L)", "ears"),
+    ("ear_top_r", "Ear Superior (R)", "ears"),
+    ("ear_top_l", "Ear Superior (L)", "ears"),
+    ("ear_bot_r", "Ear Inferior (R)", "ears"),
+    ("ear_bot_l", "Ear Inferior (L)", "ears"),
+    ("iris_inf_r", "Iris Inferior Limbus (R)", "eyes"),
+    ("iris_inf_l", "Iris Inferior Limbus (L)", "eyes"),
+]
+
+FRONTAL_BOUNDARY_IDS: list[str] = [s[0] for s in FRONTAL_BOUNDARY_SPECS]
+
+# Bilateral horizontal-flip index permutation for 22 frontal landmarks
+FRONTAL_FLIP_PERM: list[int] = [
+    0,
+    1,
+    3,
+    2,
+    5,
+    4,
+    7,
+    6,
+    9,
+    8,
+    11,
+    10,
+    13,
+    12,
+    15,
+    14,
+    17,
+    16,
+    19,
+    18,
+    21,
+    20,
+]
+
+
+def compute_frontal_prior_anchors_image_xy(front_lm: LandmarkSet) -> np.ndarray:
+    """
+    Deterministically synthesize 22 canonical geometric prior anchors [22, 2] strictly from
+    fixed internal MediaPipe landmarks (eyes, irises, glabella, subnasale, lips) so the prior
+    channels have zero BiSeNet dependence and zero train/serve skew.
+    """
+    w, h = float(front_lm.image_width), float(front_lm.image_height)
+
+    def _p(key: str, fb: tuple[float, float]) -> tuple[float, float]:
+        pt = front_lm.points.get(key)
+        return (float(pt.x), float(pt.y)) if pt is not None else fb
+
+    ic_r = _p("iris_center_r", (0.38 * w, 0.42 * h))
+    ic_l = _p("iris_center_l", (0.62 * w, 0.42 * h))
+    ex_r = _p("exo_r", (0.32 * w, 0.42 * h))
+    ex_l = _p("exo_l", (0.68 * w, 0.42 * h))
+    glab = _p("glabella", (0.50 * w, 0.36 * h))
+    sn = _p("subnasale", (0.50 * w, 0.54 * h))
+    li = _p("labiale_inferius", (0.50 * w, 0.64 * h))
+    ch_r = _p("cheilion_r", (0.42 * w, 0.61 * h))
+    ch_l = _p("cheilion_l", (0.58 * w, 0.61 * h))
+    is_r = _p("iris_sup_r", (ic_r[0], ic_r[1] - 6.0))
+    is_l = _p("iris_sup_l", (ic_l[0], ic_l[1] - 6.0))
+
+    ipd = max(24.0, float(np.hypot(ic_l[0] - ic_r[0], ic_l[1] - ic_r[1])))
+    # Unit axes aligned with interpupillary roll!
+    ux = (ic_l[0] - ic_r[0]) / ipd
+    uy = (ic_l[1] - ic_r[1]) / ipd
+    dx, dy = -uy, ux  # downward perpendicular facial midline axis
+
+    mid_third = max(20.0, float(np.hypot(sn[0] - glab[0], sn[1] - glab[1])))
+    cx = 0.5 * (ic_r[0] + ic_l[0])
+    cy_eye = 0.5 * (ic_r[1] + ic_l[1])
+
+    def _off(base: tuple[float, float], right_ipd: float, down_ipd: float) -> tuple[float, float]:
+        return (
+            base[0] + ux * (right_ipd * ipd) + dx * (down_ipd * ipd),
+            base[1] + uy * (right_ipd * ipd) + dy * (down_ipd * ipd),
+        )
+
+    priors = np.zeros((22, 2), dtype=np.float32)
+    priors[0] = (glab[0] - dx * mid_third, glab[1] - dy * mid_third)  # trichion
+    priors[1] = (li[0] + dx * (0.58 * mid_third), li[1] + dy * (0.58 * mid_third))  # menton
+    priors[2] = _off((cx, glab[1]), -0.98, 0.02)  # temp_r
+    priors[3] = _off((cx, glab[1]), +0.98, 0.02)  # temp_l
+    priors[4] = _off((cx, cy_eye), -1.08, 0.30)  # zygo_r
+    priors[5] = _off((cx, cy_eye), +1.08, 0.30)  # zygo_l
+    priors[6] = _off((cx, li[1]), -0.92, -0.05)  # gonion_r
+    priors[7] = _off((cx, li[1]), +0.92, -0.05)  # gonion_l
+    priors[8] = _off(tuple(priors[1]), -0.34, -0.05)  # chin_r
+    priors[9] = _off(tuple(priors[1]), +0.34, -0.05)  # chin_l
+    priors[10] = _off(tuple(priors[1]), -0.82, 0.22)  # neck_r
+    priors[11] = _off(tuple(priors[1]), +0.82, 0.22)  # neck_l
+    priors[12] = _off(sn, -0.29, -0.03)  # alar_r
+    priors[13] = _off(sn, +0.29, -0.03)  # alar_l
+    priors[14] = _off((cx, cy_eye), -1.24, 0.28)  # ear_outer_r
+    priors[15] = _off((cx, cy_eye), +1.24, 0.28)  # ear_outer_l
+    priors[16] = _off((cx, cy_eye), -1.18, -0.05)  # ear_top_r
+    priors[17] = _off((cx, cy_eye), +1.18, -0.05)  # ear_top_l
+    priors[18] = _off((cx, cy_eye), -1.18, 0.65)  # ear_bot_r
+    priors[19] = _off((cx, cy_eye), +1.18, 0.65)  # ear_bot_l
+    r_ir_rad = max(3.0, float(np.hypot(ic_r[0] - is_r[0], ic_r[1] - is_r[1])))
+    l_ir_rad = max(3.0, float(np.hypot(ic_l[0] - is_l[0], ic_l[1] - is_l[1])))
+    priors[20] = (ic_r[0] + dx * r_ir_rad, ic_r[1] + dy * r_ir_rad)  # iris_inf_r
+    priors[21] = (ic_l[0] + dx * l_ir_rad, ic_l[1] + dy * l_ir_rad)  # iris_inf_l
+    _ = (ex_r, ex_l, ch_r, ch_l)
+    return priors
+
+
+def ensure_complete_frontal_22_landmarks(front_lm: LandmarkSet) -> dict[str, LandmarkPoint]:
+    """Ensure all 22 boundary landmarks exist in a dict (synthesizing occluded ear_top/bot when omitted)."""
+    priors = compute_frontal_prior_anchors_image_xy(front_lm)
+    complete: dict[str, LandmarkPoint] = {}
+    for k, (pid, label, group) in enumerate(FRONTAL_BOUNDARY_SPECS):
+        pt = front_lm.points.get(pid)
+        if pt is not None:
+            complete[pid] = pt
+        else:
+            side_occ = True
+            if pid.endswith("_r") and front_lm.points.get("ear_outer_r") is not None:
+                side_occ = front_lm.points["ear_outer_r"].occluded
+            elif pid.endswith("_l") and front_lm.points.get("ear_outer_l") is not None:
+                side_occ = front_lm.points["ear_outer_l"].occluded
+            complete[pid] = LandmarkPoint(
+                id=pid,
+                label=label,
+                x=round(float(priors[k, 0]), 2),
+                y=round(float(priors[k, 1]), 2),
+                group=group,
+                occluded=bool(side_occ),
+            )
+    return complete
+
+
+def compute_canonical_frontal_roi(
+    bgr_image: np.ndarray,
+    front_lm: LandmarkSet,
+    scale_mult: float = 1.0,
+    out_size: int = FRONTAL_ROI_SIZE,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """
+    Extract a deterministic square Head+Hairline+Ears+Neck ROI strictly from fixed internal
+    MediaPipe eye/glabella/nose/mouth anchors (zero train/serve skew).
+    """
+    h, w = bgr_image.shape[:2]
+    ic_r = front_lm.points.get("iris_center_r")
+    ic_l = front_lm.points.get("iris_center_l")
+    glab = front_lm.points.get("glabella")
+    sn = front_lm.points.get("subnasale")
+    li = front_lm.points.get("labiale_inferius")
+
+    if ic_r and ic_l and glab and sn and li:
+        ipd = max(22.0, float(np.hypot(ic_l.x - ic_r.x, ic_l.y - ic_r.y)))
+        gl_li = max(28.0, float(np.hypot(li.x - glab.x, li.y - glab.y)))
+        box_size = max(4.35 * ipd, 2.95 * gl_li) * float(scale_mult)
+        cx = 0.5 * (ic_r.x + ic_l.x)
+        cy = 0.44 * glab.y + 0.56 * sn.y
+    else:
+        box_size = float(max(h, w)) * float(scale_mult)
+        cx, cy = 0.5 * w, 0.5 * h
+
+    box_size = max(64.0, float(box_size))
+    x0 = cx - 0.5 * box_size
+    y0 = cy - 0.5 * box_size
+    scale = float(out_size) / box_size
+    m = np.array([[scale, 0.0, -x0 * scale], [0.0, scale, -y0 * scale]], dtype=np.float32)
+    roi_bgr = cv2.warpAffine(
+        bgr_image,
+        m,
+        (out_size, out_size),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    meta = {
+        "x0": float(x0),
+        "y0": float(y0),
+        "box_size": float(box_size),
+        "facing_right": True,
+        "out_size": int(out_size),
+        "img_w": int(w),
+        "img_h": int(h),
+    }
+    return roi_bgr, meta
+
+
+def render_frontal_prior_heatmaps(
+    prior_norm_coords: np.ndarray, out_size: int = FRONTAL_ROI_SIZE
+) -> np.ndarray:
+    """
+    Render 4 grouped Gaussian anchor prior channels [4, out_size, out_size] from normalized [22, 2] priors:
+      - ch 0: upper/midline (trichion, menton, temp_r, temp_l)
+      - ch 1: midface & jaw (zygo_r/l, gonion_r/l, chin_r/l)
+      - ch 2: neck & ears (neck_r/l, ear_outer/top/bot_r/l)
+      - ch 3: nose & inferior limbus (alar_r/l, iris_inf_r/l)
+    Rendered fast at 96x96 and upsampled bilinearly to out_size x out_size.
+    """
+    g = 96
+    ticks = (np.arange(g, dtype=np.float32) + 0.5) / float(g)
+    gy, gx = np.meshgrid(ticks, ticks, indexing="ij")
+    sigma2 = (0.032) ** 2
+    groups = [
+        (0, 1, 2, 3),
+        (4, 5, 6, 7, 8, 9),
+        (10, 11, 14, 15, 16, 17, 18, 19),
+        (12, 13, 20, 21),
+    ]
+    maps_low = np.zeros((4, g, g), dtype=np.float32)
+    for c_idx, idxs in enumerate(groups):
+        acc = np.zeros((g, g), dtype=np.float32)
+        for k in idxs:
+            px, py = float(prior_norm_coords[k, 0]), float(prior_norm_coords[k, 1])
+            d2 = (gx - px) ** 2 + (gy - py) ** 2
+            acc = np.maximum(acc, np.exp(-0.5 * d2 / sigma2).astype(np.float32))
+        maps_low[c_idx] = acc
+
+    if out_size == g:
+        return maps_low
+    maps_hi = np.zeros((4, out_size, out_size), dtype=np.float32)
+    for c_idx in range(4):
+        maps_hi[c_idx] = cv2.resize(maps_low[c_idx], (out_size, out_size), interpolation=cv2.INTER_LINEAR)
+    return maps_hi
+
+
+def predict_frontal_onnx_raw(
+    bgr_image: np.ndarray,
+    front_lm: LandmarkSet,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """
+    Run bilateral mirror-equivariant 2-view (original + horizontal flip) inference with
+    `frontal_boundary_v1.onnx` ([2, 7, 384, 384] batch).
+    Returns (xy_img[22, 2], conf[22], occ_prob[22]) or None if ONNX model is unavailable.
+    """
+    sess = load_frontal_boundary_session()
+    if sess is None:
+        return None
+
+    in_meta = sess.get_inputs()[0]
+    in_name = in_meta.name
+    out_sz = in_meta.shape[-1] if (in_meta.shape and isinstance(in_meta.shape[-1], int)) else FRONTAL_ROI_SIZE
+
+    roi_bgr, meta = compute_canonical_frontal_roi(bgr_image, front_lm, scale_mult=1.0, out_size=int(out_sz))
+    priors_img = compute_frontal_prior_anchors_image_xy(front_lm)
+    priors_norm = np.zeros((22, 2), dtype=np.float32)
+    for k in range(22):
+        priors_norm[k] = image_xy_to_roi_norm(float(priors_img[k, 0]), float(priors_img[k, 1]), meta)
+
+    rgb_norm = _preprocess_roi_bgr(roi_bgr)[0]  # [3, H, W]
+    prior_ch = render_frontal_prior_heatmaps(priors_norm, out_size=int(out_sz))  # [4, H, W]
+    inp_orig = np.concatenate([rgb_norm, prior_ch], axis=0)  # [7, H, W]
+
+    # Mirror view: flip image + flip prior coords & permute bilateral pairs so R/L semantics match!
+    roi_flip = cv2.flip(roi_bgr, 1)
+    priors_flip = priors_norm[FRONTAL_FLIP_PERM].copy()
+    priors_flip[:, 0] = 1.0 - priors_flip[:, 0]
+    rgb_flip = _preprocess_roi_bgr(roi_flip)[0]
+    prior_ch_flip = render_frontal_prior_heatmaps(priors_flip, out_size=int(out_sz))
+    inp_flip = np.concatenate([rgb_flip, prior_ch_flip], axis=0)
+
+    batch = np.stack([inp_orig, inp_flip], axis=0).astype(np.float32)  # [2, 7, H, W]
+    coords, conf, occ_prob = sess.run(None, {in_name: batch})
+
+    c_orig = coords[0]  # [22, 2]
+    c_flip = coords[1][FRONTAL_FLIP_PERM].copy()
+    c_flip[:, 0] = 1.0 - c_flip[:, 0]
+    c_avg = 0.5 * (c_orig + c_flip)
+
+    cf_avg = 0.5 * (conf[0] + conf[1][FRONTAL_FLIP_PERM])
+    oc_avg = 0.5 * (occ_prob[0] + occ_prob[1][FRONTAL_FLIP_PERM])
+
+    xy_img = np.zeros((22, 2), dtype=np.float32)
+    for k in range(22):
+        ix, iy = roi_norm_to_image_xy(float(c_avg[k, 0]), float(c_avg[k, 1]), meta)
+        xy_img[k, 0] = ix
+        xy_img[k, 1] = iy
+
+    return xy_img, cf_avg.astype(np.float32), oc_avg.astype(np.float32)
+
+
+def maybe_refine_frontal_landmarks(
+    bgr_image: np.ndarray,
+    heuristic_lm: LandmarkSet,
+    quality: PhotoQualityReport,
+    seg: np.ndarray,
+    backend: str | None = None,
+    conf_threshold: float = 0.56,
+    occ_threshold: float = 0.52,
+) -> LandmarkSet:
+    """
+    Confidence-gated bounded-residual `hybrid` (or direct `neural`) refinement for the 22
+    outer frontal boundary & Rule-4 occlusion landmarks, preserving MediaPipe's 10 internal
+    iris scale calibration landmarks and internal eye/mouth geometry 100% intact.
+    """
+    mode = (backend or get_landmark_backend()).strip().lower()
+    if mode == "heuristic":
+        return heuristic_lm
+
+    pred = predict_frontal_onnx_raw(bgr_image, heuristic_lm)
+    if pred is None:
+        return heuristic_lm
+
+    xy_pred, conf_pred, occ_pred = pred
+    ic_r = heuristic_lm.points.get("iris_center_r")
+    ic_l = heuristic_lm.points.get("iris_center_l")
+    ipd = (
+        max(24.0, float(np.hypot(ic_l.x - ic_r.x, ic_l.y - ic_r.y)))
+        if (ic_r and ic_l)
+        else max(40.0, 0.25 * heuristic_lm.image_width)
+    )
+    h_img, w_img = seg.shape[:2]
+
+    complete_h = ensure_complete_frontal_22_landmarks(heuristic_lm)
+    new_pts = dict(heuristic_lm.points)
+
+    occ_eligible = {
+        "trichion",
+        "temp_r",
+        "temp_l",
+        "neck_r",
+        "neck_l",
+        "ear_outer_r",
+        "ear_outer_l",
+        "ear_top_r",
+        "ear_top_l",
+        "ear_bot_r",
+        "ear_bot_l",
+    }
+
+    # Per-group corridor-gated hybrid refinement:
+    # Preserves <1px full-res MediaPipe + dermal contour precision when heuristic agrees with the
+    # neural anatomical corridor, while rescuing >14-34% IPD outliers (gonion shadow/collar traps,
+    # ear mid-helix drift, and sub-mental cervical neck placement) + multimodal Rule-4 occlusion.
+    glab_pt = heuristic_lm.points.get("glabella")
+    sn_pt = heuristic_lm.points.get("subnasale")
+    mid_h = (
+        max(24.0, float(np.hypot(sn_pt.x - glab_pt.x, sn_pt.y - glab_pt.y)))
+        if (glab_pt and sn_pt)
+        else 0.88 * ipd
+    )
+    me_pt = complete_h["menton"]
+    bigon_w = max(30.0, float(complete_h["gonion_l"].x - complete_h["gonion_r"].x))
+    ear_mask_all = (seg == CLS_L_EAR) | (seg == CLS_R_EAR)
+
+    for k, (pid, label, group) in enumerate(FRONTAL_BOUNDARY_SPECS):
+        h_pt = complete_h[pid]
+        px, py = float(xy_pred[k, 0]), float(xy_pred[k, 1])
+        cf = float(conf_pred[k])
+        is_occ = bool((pid in occ_eligible) and (occ_pred[k] >= occ_threshold))
+
+        if mode == "neural":
+            new_pts[pid] = LandmarkPoint(
+                id=pid,
+                label=label,
+                x=round(px, 2),
+                y=round(py, 2),
+                group=group,
+                occluded=is_occ,
+            )
+            continue
+
+        # Multimodal semantic + neural Rule-4 occlusion fusion on hairlines, temples, collars, and ears
+        if pid in occ_eligible:
+            r_p = max(6, int(round(0.08 * ipd)))
+            # Inspect semantic patch around BOTH heuristic and neural loci so clean dermal edges aren't false-flagged
+            ix_n = int(np.clip(round(px), r_p, max(r_p, w_img - r_p - 1)))
+            iy_n = int(np.clip(round(py), r_p, max(r_p, h_img - r_p - 1)))
+            ix_h = int(np.clip(round(h_pt.x), r_p, max(r_p, w_img - r_p - 1)))
+            iy_h = int(np.clip(round(h_pt.y), r_p, max(r_p, h_img - r_p - 1)))
+            patch_n = seg[iy_n - r_p : iy_n + r_p + 1, ix_n - r_p : ix_n + r_p + 1]
+            patch_h = seg[iy_h - r_p : iy_h + r_p + 1, ix_h - r_p : ix_h + r_p + 1]
+            if patch_n.size > 0 and patch_h.size > 0:
+                hair_hat_n = float(np.isin(patch_n, [CLS_HAIR, CLS_HAT]).mean())
+                hair_hat_h = float(np.isin(patch_h, [CLS_HAIR, CLS_HAT]).mean())
+                ear_f = max(
+                    float(((patch_n == CLS_L_EAR) | (patch_n == CLS_R_EAR)).mean()),
+                    float(((patch_h == CLS_L_EAR) | (patch_h == CLS_R_EAR)).mean()),
+                )
+                skin_f = max(float((patch_n == CLS_SKIN).mean()), float((patch_h == CLS_SKIN).mean()))
+
+                if pid == "trichion":
+                    if h_pt.occluded and occ_pred[k] >= 0.30:
+                        is_occ = True
+                    elif skin_f >= 0.34 and float((patch_h == CLS_HAT).mean()) < 0.08 and occ_pred[k] < 0.80:
+                        is_occ = False
+                    elif max(hair_hat_n, hair_hat_h) >= 0.62 and skin_f < 0.25 and occ_pred[k] >= 0.45:
+                        is_occ = True
+                elif pid in ("temp_r", "temp_l"):
+                    if float((patch_h == CLS_SKIN).mean()) >= 0.46 and occ_pred[k] < 0.82:
+                        is_occ = False
+                    elif hair_hat_h >= 0.44 and occ_pred[k] >= 0.44:
+                        is_occ = True
+                    else:
+                        is_occ = bool(h_pt.occluded or (occ_pred[k] >= 0.68 and hair_hat_h >= 0.28))
+                elif pid.startswith("ear_"):
+                    side_ear_px = int(
+                        ear_mask_all[:, : int(round(me_pt.x))].sum()
+                        if pid.endswith("_r")
+                        else ear_mask_all[:, int(round(me_pt.x)) :].sum()
+                    )
+                    if side_ear_px >= 40 and ear_f >= 0.12 and occ_pred[k] < 0.84:
+                        is_occ = False
+                    elif side_ear_px < 35 and max(hair_hat_n, hair_hat_h) >= 0.42 and occ_pred[k] >= 0.38:
+                        is_occ = True
+                    else:
+                        is_occ = bool(h_pt.occluded or (occ_pred[k] >= 0.66 and ear_f < 0.08))
+
+        dx_p = px - h_pt.x
+        dy_p = py - h_pt.y
+        dist = float(np.hypot(dx_p, dy_p))
+
+        if pid in ("gonion_r", "gonion_l") and cf >= 0.72 and dist > 0.24 * ipd:
+            # Conservative corridor outlier rescue for bigonial jaw corners trapped >24% IPD off mandibular corner
+            max_shift = 0.42 * ipd
+            if dist > max_shift:
+                sc = max_shift / dist
+                px, py = h_pt.x + dx_p * sc, h_pt.y + dy_p * sc
+            fx = 0.62 * px + 0.38 * h_pt.x
+            fy = 0.62 * py + 0.38 * h_pt.y
+            new_pts[pid] = LandmarkPoint(
+                id=pid, label=label, x=round(fx, 2), y=round(fy, 2), group=group, occluded=bool(is_occ)
+            )
+        elif pid in ("ear_outer_r", "ear_outer_l") and (not is_occ) and cf >= 0.24 and dist > 0.28 * ipd:
+            # Rescue bystander/background ear jumps (>28% IPD away from neural ear helix) while keeping clean CLS_EAR helices untouched
+            near_crop = (h_pt.x < 0.03 * w_img) or (h_pt.x > 0.97 * w_img)
+            ix_eh = int(np.clip(round(h_pt.x), 4, max(4, w_img - 5)))
+            iy_eh = int(np.clip(round(h_pt.y), 4, max(4, h_img - 5)))
+            h_on_clean_ear = float(ear_mask_all[iy_eh - 4 : iy_eh + 5, ix_eh - 4 : ix_eh + 5].mean()) >= 0.18
+            if (not near_crop) and (not h_on_clean_ear):
+                fx = 0.75 * px + 0.25 * h_pt.x
+                fy = 0.75 * py + 0.25 * h_pt.y
+                new_pts[pid] = LandmarkPoint(
+                    id=pid, label=label, x=round(fx, 2), y=round(fy, 2), group=group, occluded=bool(is_occ)
+                )
+            else:
+                new_pts[pid] = h_pt.model_copy(update={"occluded": bool(is_occ)})
+        elif pid in ("trichion", "zygo_r", "zygo_l", "temp_r", "temp_l") and cf >= 0.80 and dist > 0.38 * ipd:
+            fx = 0.60 * px + 0.40 * h_pt.x
+            fy = 0.60 * py + 0.40 * h_pt.y
+            new_pts[pid] = LandmarkPoint(
+                id=pid, label=label, x=round(fx, 2), y=round(fy, 2), group=group, occluded=bool(is_occ)
+            )
+        else:
+            new_pts[pid] = h_pt.model_copy(update={"occluded": bool(is_occ if pid in occ_eligible else h_pt.occluded)})
+
+    if mode == "neural":
+        return LandmarkSet(
+            view="front",
+            image_width=heuristic_lm.image_width,
+            image_height=heuristic_lm.image_height,
+            facing="front",
+            points=new_pts,
+        )
+
+    # Sub-mental cervical neck contour refinement & bottom-crop / collar / hair-curtain occlusion verification:
+    # Fuses the calibrated neural neck-occlusion head (`occ_neck_prob`: visible <=0.30 vs occluded >=0.78)
+    # with sub-mental `CLS_NECK` + Sobel vertical neck-edge localization strictly below `menton`.
+    mx_i = int(np.clip(round(me_pt.x), 10, max(10, w_img - 11)))
+    bizygo_w = max(40.0, float(complete_h["zygo_l"].x - complete_h["zygo_r"].x))
+    occ_neck_prob = 0.5 * float(occ_pred[10] + occ_pred[11])
+    if me_pt.y > h_img - max(14.0, 0.11 * mid_h):
+        neck_sub_occ = True
+        nr_xy = (new_pts["neck_r"].x, min(float(h_img - 3), me_pt.y + 10.0))
+        nl_xy = (new_pts["neck_l"].x, min(float(h_img - 3), me_pt.y + 10.0))
+    else:
+        lab_l = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2LAB)[:, :, 0].astype(np.float32) * (100.0 / 255.0)
+        skin_px = seg == CLS_SKIN
+        skin_med_l = float(np.median(lab_l[skin_px])) if int(skin_px.sum()) >= 100 else 55.0
+        l_thresh = max(16.0, 0.38 * skin_med_l)
+
+        ny0 = int(min(h_img - 3, round(me_pt.y + max(6.0, 0.08 * mid_h))))
+        ny1 = int(min(h_img - 1, round(me_pt.y + max(18.0, 0.26 * mid_h))))
+        good_neck_rows: list[tuple[float, float, float, float]] = []
+        any_central_neck = 0
+        for yy in range(ny0, ny1):
+            raw_nk = ((seg[yy, :] == CLS_NECK) & (lab_l[yy, :] >= l_thresh)).astype(np.uint8)
+            closed_nk = cv2.morphologyEx(raw_nk[None, :], cv2.MORPH_CLOSE, np.ones((1, 7), dtype=np.uint8))[0]
+            if closed_nk[mx_i] == 0:
+                continue
+            any_central_neck += 1
+            rx_e = mx_i
+            while rx_e > 2 and closed_nk[rx_e - 1] > 0:
+                rx_e -= 1
+            lx_e = mx_i
+            while lx_e < w_img - 3 and closed_nk[lx_e + 1] > 0:
+                lx_e += 1
+            if (mx_i - rx_e) >= 12 and (lx_e - mx_i) >= 12:
+                dl, dr = float(mx_i - rx_e), float(lx_e - mx_i)
+                # Clip one-sided BiSeNet CLS_NECK bleed into bright walls, park railings, or dangling earrings!
+                max_asym = 0.08 * bigon_w
+                if dr > dl + max_asym:
+                    lx_e = int(round(mx_i + dl + max_asym))
+                elif dl > dr + max_asym:
+                    rx_e = int(round(mx_i - (dr + max_asym)))
+                sp_nk = float(lx_e - rx_e)
+                if 0.38 * bizygo_w <= sp_nk <= 0.88 * bizygo_w:
+                    p_r = seg[max(0, yy - 2) : min(h_img, yy + 3), max(0, rx_e - 5) : min(w_img, rx_e + 2)]
+                    p_l = seg[max(0, yy - 2) : min(h_img, yy + 3), max(0, lx_e - 1) : min(w_img, lx_e + 6)]
+                    c_mid = float((seg[yy, rx_e + 3 : max(rx_e + 4, lx_e - 3)] == CLS_CLOTH).mean())
+                    # Distinguish shirt collar overlapping neck flanks (`CLS_CLOTH`) from background hair behind a full-width bare neck!
+                    cloth_flank = max(
+                        float((p_r == CLS_CLOTH).mean()) if p_r.size else 1.0,
+                        float((p_l == CLS_CLOTH).mean()) if p_l.size else 1.0,
+                    )
+                    hair_narrow = (sp_nk < 0.52 * bizygo_w) and (
+                        max(
+                            float(np.isin(p_r, [CLS_HAIR, CLS_HAT]).mean()) if p_r.size else 0.0,
+                            float(np.isin(p_l, [CLS_HAIR, CLS_HAT]).mean()) if p_l.size else 0.0,
+                        )
+                        >= 0.35
+                    )
+                    o_flank = max(cloth_flank, 0.50 if hair_narrow else 0.0)
+                    if c_mid < 0.18:
+                        good_neck_rows.append((float(rx_e), float(lx_e), float(yy), o_flank))
+
+        clean_flank_rows = [r for r in good_neck_rows if r[3] < 0.22]
+        ny_def = min(float(h_img - 4), me_pt.y + max(11.0, 0.15 * mid_h))
+        nr_def = float(np.clip(me_pt.x - 0.41 * bigon_w, 6.0, w_img - 7.0))
+        nl_def = float(np.clip(me_pt.x + 0.41 * bigon_w, 6.0, w_img - 7.0))
+
+        if len(good_neck_rows) >= 2 and (occ_neck_prob < 0.58 or (len(clean_flank_rows) >= 3 and occ_neck_prob < 0.96)):
+            use_rows = clean_flank_rows if len(clean_flank_rows) >= 2 else good_neck_rows
+            top_k = use_rows[: max(2, (len(use_rows) + 1) // 2)]
+            nr_xy = (float(np.median([r[0] for r in top_k])), float(np.median([r[2] for r in top_k])))
+            nl_xy = (float(np.median([r[1] for r in top_k])), float(np.median([r[2] for r in top_k])))
+            neck_sub_occ = False
+        elif occ_neck_prob < 0.52 and any_central_neck >= 3:
+            # Neural head strongly confirms bare visible neck, while BiSeNet CLS_NECK bled into bright wall:
+            # snap nr_def / nl_def onto local horizontal Sobel gradient peak of vertical neck border!
+            iy_s = int(np.clip(round(ny_def), 2, max(2, h_img - 3)))
+            rad_s = max(6, int(round(0.10 * bizygo_w)))
+            gx_row = np.abs(
+                cv2.Sobel(lab_l[max(0, iy_s - 3) : min(h_img, iy_s + 4), :], cv2.CV_32F, 1, 0, ksize=3)
+            ).mean(axis=0)
+            r_x0, r_x1 = max(2, int(round(nr_def)) - rad_s), min(mx_i - 10, int(round(nr_def)) + rad_s + 1)
+            l_x0, l_x1 = max(mx_i + 10, int(round(nl_def)) - rad_s), min(w_img - 2, int(round(nl_def)) + rad_s + 1)
+            rx_snap = float(r_x0 + int(np.argmax(gx_row[r_x0:r_x1]))) if r_x1 > r_x0 + 2 else nr_def
+            lx_snap = float(l_x0 + int(np.argmax(gx_row[l_x0:l_x1]))) if l_x1 > l_x0 + 2 else nl_def
+            nr_xy = (0.55 * rx_snap + 0.45 * nr_def, ny_def)
+            nl_xy = (0.55 * lx_snap + 0.45 * nl_def, ny_def)
+            neck_sub_occ = False
+        else:
+            nr_xy = (nr_def, ny_def)
+            nl_xy = (nl_def, ny_def)
+            neck_sub_occ = True
+
+    final_neck_occ = bool(neck_sub_occ)
+    new_pts["neck_r"] = new_pts["neck_r"].model_copy(
+        update={"x": round(nr_xy[0], 2), "y": round(nr_xy[1], 2), "occluded": final_neck_occ}
+    )
+    new_pts["neck_l"] = new_pts["neck_l"].model_copy(
+        update={"x": round(nl_xy[0], 2), "y": round(nl_xy[1], 2), "occluded": final_neck_occ}
+    )
+
+    # Keep bilateral neck occlusion & quality.occluded_regions synchronized
+    if new_pts["neck_r"].occluded or new_pts["neck_l"].occluded:
+        new_pts["neck_r"] = new_pts["neck_r"].model_copy(update={"occluded": True})
+        new_pts["neck_l"] = new_pts["neck_l"].model_copy(update={"occluded": True})
+        if not any("neck width" in r for r in quality.occluded_regions):
+            quality.occluded_regions.append("neck width (collar/hair/scarf occlusion)")
+    else:
+        quality.occluded_regions = [r for r in quality.occluded_regions if "neck width" not in r]
+
+    return LandmarkSet(
+        view="front",
+        image_width=heuristic_lm.image_width,
+        image_height=heuristic_lm.image_height,
+        facing="front",
         points=new_pts,
     )

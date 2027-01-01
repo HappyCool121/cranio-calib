@@ -192,7 +192,9 @@ def _refine_inferior_limbus_y(
 
 
 def extract_frontal_analysis(
-    bgr_image: np.ndarray, iris_diameter_mm: float = 11.85
+    bgr_image: np.ndarray,
+    iris_diameter_mm: float = 11.85,
+    seg_override: np.ndarray | None = None,
 ) -> tuple[LandmarkSet | None, PhotoQualityReport, ColorimetrySignals, np.ndarray]:
     """
     Run MediaPipe 478 (2D + 3D canonical pose matrix) + BiSeNet 19-class semantic parsing
@@ -204,7 +206,7 @@ def extract_frontal_analysis(
 
     detector = _cached_face_landmarker()
     res = detector.detect(mp_img)
-    seg = parse_face_semantics(bgr_image)
+    seg = seg_override.copy() if seg_override is not None else parse_face_semantics(bgr_image)
 
     quality = PhotoQualityReport(front_detected=bool(res.face_landmarks))
     if not res.face_landmarks:
@@ -219,7 +221,7 @@ def extract_frontal_analysis(
     mp_x0, mp_x1 = min(mp_xs), max(mp_xs)
     mp_y0, mp_y1 = min(mp_ys), max(mp_ys)
     mp_dx, mp_dy = max(20.0, mp_x1 - mp_x0), max(20.0, mp_y1 - mp_y0)
-    if (mp_dx * mp_dy) < 0.26 * float(h * w) and min(h, w) >= 240:
+    if seg_override is None and (mp_dx * mp_dy) < 0.26 * float(h * w) and min(h, w) >= 240:
         roi_w = min(w, int(round(2.25 * max(mp_dx, mp_dy))))
         roi_h = min(h, int(round(2.35 * max(mp_dx, mp_dy))))
         cx_f = 0.5 * (mp_x0 + mp_x1)
@@ -872,6 +874,14 @@ def extract_frontal_analysis(
             "Likely short focal distance (<1 m selfie perspective distortion) inflating central nasal/IPD ratios relative to bizygomatic width"
         )
 
+    heuristic_lm = LandmarkSet(view="front", image_width=w, image_height=h, facing="front", points=pts)
+    if seg_override is None:
+        from cranio_calib.vision.neural_refine import maybe_refine_frontal_landmarks
+
+        lm_set = maybe_refine_frontal_landmarks(bgr_image, heuristic_lm, quality, seg)
+    else:
+        lm_set = heuristic_lm
+
     for w_msg in quality.pose_warnings + quality.expression_warnings:
         quality.photo_limitations.append(w_msg)
     if quality.focal_distortion_warning:
@@ -881,7 +891,6 @@ def extract_frontal_analysis(
             "Occluded frontal landmarks: " + ", ".join(quality.occluded_regions)
         )
 
-    lm_set = LandmarkSet(view="front", image_width=w, image_height=h, facing="front", points=pts)
     colorimetry = _extract_colorimetry_and_3d_signals(bgr_image, seg, lm_set, pts3_canon)
     return lm_set, quality, colorimetry, seg
 

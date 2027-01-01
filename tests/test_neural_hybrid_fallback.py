@@ -6,14 +6,22 @@ import numpy as np
 import pytest
 
 from cranio_calib.vision.neural_refine import (
+    FRONTAL_BOUNDARY_SPECS,
+    FRONTAL_FLIP_PERM,
+    FRONTAL_ROI_SIZE,
     PROFILE_LANDMARK_SPECS,
     PROFILE_ROI_SIZE,
+    compute_canonical_frontal_roi,
     compute_canonical_profile_roi,
+    compute_frontal_prior_anchors_image_xy,
+    ensure_complete_frontal_22_landmarks,
     image_xy_to_roi_norm,
+    maybe_refine_frontal_landmarks,
     maybe_refine_profile_landmarks,
+    render_frontal_prior_heatmaps,
     roi_norm_to_image_xy,
 )
-from cranio_calib.vision.schemas import LandmarkPoint, LandmarkSet
+from cranio_calib.vision.schemas import LandmarkPoint, LandmarkSet, PhotoQualityReport
 
 
 def _dummy_side_landmarks(facing: str = "right") -> LandmarkSet:
@@ -87,3 +95,92 @@ def test_hybrid_fallback_when_onnx_missing_or_low_confidence(monkeypatch: pytest
     assert out_hybrid.points["gonion_side"].y > lm.points["gonion_side"].y + 10.0
     # High occlusion probability on porion_side sets Rule-4 occluded=True
     assert out_hybrid.points["porion_side"].occluded is True
+
+
+def _dummy_front_landmarks() -> LandmarkSet:
+    pts = {
+        "iris_center_r": LandmarkPoint(id="iris_center_r", label="Iris Center (R)", x=204.0, y=210.0, group="eyes"),
+        "iris_center_l": LandmarkPoint(id="iris_center_l", label="Iris Center (L)", x=308.0, y=210.0, group="eyes"),
+        "iris_sup_r": LandmarkPoint(id="iris_sup_r", label="Iris Sup (R)", x=204.0, y=202.0, group="eyes"),
+        "iris_sup_l": LandmarkPoint(id="iris_sup_l", label="Iris Sup (L)", x=308.0, y=202.0, group="eyes"),
+        "iris_inf_r": LandmarkPoint(id="iris_inf_r", label="Iris Inf (R)", x=204.0, y=218.2, group="eyes"),
+        "iris_inf_l": LandmarkPoint(id="iris_inf_l", label="Iris Inf (L)", x=308.0, y=218.2, group="eyes"),
+        "exo_r": LandmarkPoint(id="exo_r", label="Exo (R)", x=182.0, y=210.0, group="eyes"),
+        "exo_l": LandmarkPoint(id="exo_l", label="Exo (L)", x=330.0, y=210.0, group="eyes"),
+        "glabella": LandmarkPoint(id="glabella", label="Glabella", x=256.0, y=184.0, group="midline"),
+        "subnasale": LandmarkPoint(id="subnasale", label="Subnasale", x=256.0, y=276.0, group="nose"),
+        "labiale_inferius": LandmarkPoint(id="labiale_inferius", label="Lab Inf", x=256.0, y=322.0, group="lips"),
+        "cheilion_r": LandmarkPoint(id="cheilion_r", label="Cheilion (R)", x=224.0, y=308.0, group="lips"),
+        "cheilion_l": LandmarkPoint(id="cheilion_l", label="Cheilion (L)", x=288.0, y=308.0, group="lips"),
+    }
+    base = LandmarkSet(view="front", image_width=512, image_height=512, facing="front", points=pts)
+    complete = ensure_complete_frontal_22_landmarks(base)
+    pts.update(complete)
+    return LandmarkSet(view="front", image_width=512, image_height=512, facing="front", points=pts)
+
+
+def test_frontal_roi_priors_and_mirror_flip_involution() -> None:
+    # Verify FRONTAL_FLIP_PERM is a strict involution swapping R <-> L
+    assert len(FRONTAL_FLIP_PERM) == len(FRONTAL_BOUNDARY_SPECS) == 22
+    for idx, mapped in enumerate(FRONTAL_FLIP_PERM):
+        assert FRONTAL_FLIP_PERM[mapped] == idx
+
+    img = np.full((512, 512, 3), 132, dtype=np.uint8)
+    lm = _dummy_front_landmarks()
+    roi_bgr, meta = compute_canonical_frontal_roi(img, lm)
+    assert roi_bgr.shape == (FRONTAL_ROI_SIZE, FRONTAL_ROI_SIZE, 3)
+
+    priors_img = compute_frontal_prior_anchors_image_xy(lm)
+    assert priors_img.shape == (22, 2)
+    priors_norm = np.array(
+        [image_xy_to_roi_norm(float(priors_img[k, 0]), float(priors_img[k, 1]), meta) for k in range(22)],
+        dtype=np.float32,
+    )
+    assert np.all((priors_norm >= 0.0) & (priors_norm <= 1.0))
+
+    prior_maps = render_frontal_prior_heatmaps(priors_norm, out_size=FRONTAL_ROI_SIZE)
+    assert prior_maps.shape == (4, FRONTAL_ROI_SIZE, FRONTAL_ROI_SIZE)
+    assert float(prior_maps.max()) > 0.85
+
+
+def test_frontal_hybrid_preserves_iris_and_syncs_turtleneck_occlusion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    img = np.full((512, 512, 3), 120, dtype=np.uint8)
+    # CLS_CLOTH = 16 covering submental neck zone
+    seg = np.full((512, 512), 1, dtype=np.uint8)
+    seg[345:, :] = 16
+    lm = _dummy_front_landmarks()
+    q = PhotoQualityReport(front_detected=True)
+
+    # 1. Missing ONNX session -> exact heuristic landmarks preserved
+    monkeypatch.setattr("cranio_calib.vision.neural_refine.predict_frontal_onnx_raw", lambda *a, **kw: None)
+    out_none = maybe_refine_frontal_landmarks(img, lm, q, seg, backend="hybrid")
+    assert out_none.points["gonion_r"].x == lm.points["gonion_r"].x
+
+    # 2. High-confidence gonion flare + turtleneck neck occlusion, while iris_inf_r/l stay 100% locked
+    xy_pred = np.array(
+        [[lm.points[pid].x, lm.points[pid].y] for pid, _, _ in FRONTAL_BOUNDARY_SPECS],
+        dtype=np.float32,
+    )
+    xy_pred[6] = [lm.points["gonion_r"].x - 28.0, lm.points["gonion_r"].y + 10.0]  # >24% IPD jaw outlier rescue
+    xy_pred[20] = [lm.points["iris_inf_r"].x + 9.0, lm.points["iris_inf_r"].y + 9.0]  # attempted iris drift
+    conf_pred = np.full(22, 0.91, dtype=np.float32)
+    occ_pred = np.zeros(22, dtype=np.float32)
+    occ_pred[10] = 0.82  # neck_r occluded by turtleneck
+
+    monkeypatch.setattr(
+        "cranio_calib.vision.neural_refine.predict_frontal_onnx_raw",
+        lambda *a, **kw: (xy_pred, conf_pred, occ_pred),
+    )
+    out_hy = maybe_refine_frontal_landmarks(img, lm, q, seg, backend="hybrid")
+    # Sub-pixel photometric iris limbus and iris center remain 100% untouched!
+    assert out_hy.points["iris_inf_r"].x == lm.points["iris_inf_r"].x
+    assert out_hy.points["iris_inf_r"].y == lm.points["iris_inf_r"].y
+    assert out_hy.points["iris_center_r"].x == lm.points["iris_center_r"].x
+    # Gonion refined outward & downward within bounded residual radius
+    assert out_hy.points["gonion_r"].x < lm.points["gonion_r"].x - 6.0
+    # Bilateral neck occlusion synchronized
+    assert out_hy.points["neck_r"].occluded is True
+    assert out_hy.points["neck_l"].occluded is True
+

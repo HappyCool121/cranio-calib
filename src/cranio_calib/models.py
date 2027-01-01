@@ -25,6 +25,7 @@ DEFAULT_LOCAL_VLM_REPO = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
 VALID_LANDMARK_BACKENDS = ("heuristic", "hybrid", "neural")
 
 _PROFILE_CEPH_SESSION_CACHE: tuple[float, ort.InferenceSession] | None = None
+_FRONTAL_BOUNDARY_SESSION_CACHE: tuple[float, ort.InferenceSession] | None = None
 
 
 def get_landmark_backend() -> str:
@@ -40,6 +41,13 @@ def get_profile_ceph_onnx_path() -> Path:
     if v2.exists() and v2.stat().st_size >= 100_000:
         return v2
     return get_model_cache_dir() / "profile_ceph_v1.onnx"
+
+
+def get_frontal_boundary_onnx_path() -> Path:
+    override = os.environ.get("CRANIO_CALIB_FRONTAL_ONNX")
+    if override:
+        return Path(override)
+    return get_model_cache_dir() / "frontal_boundary_v1.onnx"
 
 
 class ModelAssetStatus(BaseModel):
@@ -127,10 +135,12 @@ def get_models_status(vlm_repo: str = DEFAULT_LOCAL_VLM_REPO) -> list[ModelAsset
     mp_path = cache_dir / "face_landmarker.task"
     bi_path = cache_dir / "bisenet_resnet18.onnx"
     pc_path = get_profile_ceph_onnx_path()
+    fb_path = get_frontal_boundary_onnx_path()
 
     mp_cached = mp_path.exists() and mp_path.stat().st_size >= 1_500_000
     bi_cached = bi_path.exists() and bi_path.stat().st_size >= 20_000_000
     pc_cached = pc_path.exists() and pc_path.stat().st_size >= 500_000
+    fb_cached = fb_path.exists() and fb_path.stat().st_size >= 500_000
     providers = ort.get_available_providers()
     preferred_provider = (
         "CoreMLExecutionProvider" if "CoreMLExecutionProvider" in providers else "CPUExecutionProvider"
@@ -185,6 +195,20 @@ def get_models_status(vlm_repo: str = DEFAULT_LOCAL_VLM_REPO) -> list[ModelAsset
             ),
         ),
         ModelAssetStatus(
+            key="frontal_boundary_onnx",
+            name="Frontal 22-Point Boundary Residual & Occlusion DSNT Landmarker (ONNX)",
+            kind="cv_landmarks_neural",
+            cached=fb_cached,
+            path=str(fb_path) if fb_cached else None,
+            size_mb=round(fb_path.stat().st_size / (1024 * 1024), 2) if fb_cached else None,
+            runtime_ready=fb_cached,
+            detail=(
+                f"Trained 22-pt outer boundary residual + Rule-4 occlusion ONNX active (backend={active_backend})"
+                if fb_cached
+                else f"Optional neural frontal boundary refiner not cached yet (backend={active_backend}; heuristic fallback active)"
+            ),
+        ),
+        ModelAssetStatus(
             key="local_mlx_vlm",
             name=f"Apple MLX Local VLM ({vlm_repo})",
             kind="optional_local_vlm",
@@ -217,4 +241,17 @@ def load_profile_ceph_session() -> ort.InferenceSession | None:
         return _PROFILE_CEPH_SESSION_CACHE[1]
     sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
     _PROFILE_CEPH_SESSION_CACHE = (mtime, sess)
+    return sess
+
+
+def load_frontal_boundary_session() -> ort.InferenceSession | None:
+    global _FRONTAL_BOUNDARY_SESSION_CACHE  # noqa: PLW0603
+    onnx_path = get_frontal_boundary_onnx_path()
+    if not onnx_path.exists() or onnx_path.stat().st_size < 100_000:
+        return None
+    mtime = onnx_path.stat().st_mtime
+    if _FRONTAL_BOUNDARY_SESSION_CACHE is not None and _FRONTAL_BOUNDARY_SESSION_CACHE[0] == mtime:
+        return _FRONTAL_BOUNDARY_SESSION_CACHE[1]
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    _FRONTAL_BOUNDARY_SESSION_CACHE = (mtime, sess)
     return sess
