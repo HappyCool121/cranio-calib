@@ -41,7 +41,8 @@ All **4 required runtime CV models (`62.82 MB` total)** are explicitly hosted, c
 ## Quickstart (macOS / Apple Silicon with `uv`)
 
 ```bash
-cd /Users/ahmadzuhri/antigravity/cranio-calib
+git clone https://github.com/HappyCool121/cranio-calib.git
+cd cranio-calib
 
 # 1. Install core dependencies (CV + FastAPI Studio + CLI)
 uv sync
