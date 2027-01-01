@@ -184,3 +184,17 @@ def test_frontal_hybrid_preserves_iris_and_syncs_turtleneck_occlusion(
     assert out_hy.points["neck_r"].occluded is True
     assert out_hy.points["neck_l"].occluded is True
 
+
+def test_empty_model_cache_offline_graceful_fallback(
+    tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cranio_calib import models
+
+    monkeypatch.setenv("CRANIO_CALIB_MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("CRANIO_CALIB_AUTO_DOWNLOAD_ONNX", "0")
+    monkeypatch.delenv("CRANIO_CALIB_PROFILE_ONNX", raising=False)
+    monkeypatch.delenv("CRANIO_CALIB_FRONTAL_ONNX", raising=False)
+
+    assert models.load_profile_ceph_session() is None
+    assert models.load_frontal_boundary_session() is None
+

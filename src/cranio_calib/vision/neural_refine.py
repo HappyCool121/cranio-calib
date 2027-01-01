@@ -801,38 +801,48 @@ def maybe_refine_frontal_landmarks(
                 skin_f = max(float((patch_n == CLS_SKIN).mean()), float((patch_h == CLS_SKIN).mean()))
 
                 if pid == "trichion":
-                    if h_pt.occluded and occ_pred[k] >= 0.30:
+                    if h_pt.occluded and occ_pred[k] >= 0.28:
                         is_occ = True
-                    elif skin_f >= 0.34 and float((patch_h == CLS_HAT).mean()) < 0.08 and occ_pred[k] < 0.80:
+                    elif occ_pred[k] >= 0.72:
+                        is_occ = True
+                    elif skin_f >= 0.38 and max(hair_hat_n, hair_hat_h) < 0.45 and float((patch_h == CLS_HAT).mean()) < 0.08 and occ_pred[k] < 0.65:
                         is_occ = False
-                    elif max(hair_hat_n, hair_hat_h) >= 0.62 and skin_f < 0.25 and occ_pred[k] >= 0.45:
+                    elif max(hair_hat_n, hair_hat_h) >= 0.56 and skin_f < 0.28 and occ_pred[k] >= 0.42:
                         is_occ = True
                 elif pid in ("temp_r", "temp_l"):
-                    if float((patch_h == CLS_SKIN).mean()) >= 0.46 and occ_pred[k] < 0.82:
-                        is_occ = False
-                    elif hair_hat_h >= 0.44 and occ_pred[k] >= 0.44:
+                    if occ_pred[k] >= 0.70 or (hair_hat_h >= 0.36 and occ_pred[k] >= 0.44):
                         is_occ = True
+                    elif float((patch_h == CLS_SKIN).mean()) >= 0.54 and hair_hat_h < 0.25 and occ_pred[k] < 0.62:
+                        is_occ = False
                     else:
-                        is_occ = bool(h_pt.occluded or (occ_pred[k] >= 0.68 and hair_hat_h >= 0.28))
+                        is_occ = bool(h_pt.occluded or (occ_pred[k] >= 0.58 and hair_hat_h >= 0.22))
                 elif pid.startswith("ear_"):
-                    side_ear_px = int(
-                        ear_mask_all[:, : int(round(me_pt.x))].sum()
-                        if pid.endswith("_r")
-                        else ear_mask_all[:, int(round(me_pt.x)) :].sum()
-                    )
-                    if side_ear_px >= 40 and ear_f >= 0.12 and occ_pred[k] < 0.84:
+                    # Count CLS_EAR only inside the subject's own lateral ear corridor (within 0.42*bizygo of zygo_r/l) so bystanders don't mask occlusion
+                    bz_est = max(40.0, float(complete_h["zygo_l"].x - complete_h["zygo_r"].x))
+                    if pid.endswith("_r"):
+                        ex0 = max(0, int(round(complete_h["zygo_r"].x - 0.42 * bz_est)))
+                        ex1 = max(ex0 + 1, int(round(complete_h["zygo_r"].x + 0.10 * bz_est)))
+                    else:
+                        ex0 = min(w_img - 1, int(round(complete_h["zygo_l"].x - 0.10 * bz_est)))
+                        ex1 = min(w_img, int(round(complete_h["zygo_l"].x + 0.42 * bz_est)))
+                    ey0 = max(0, int(round(min(complete_h["temp_r"].y, complete_h["temp_l"].y) - 0.10 * mid_h)))
+                    ey1 = min(h_img, int(round(me_pt.y)))
+                    side_ear_px = int(ear_mask_all[ey0:ey1, ex0:ex1].sum())
+                    if occ_pred[k] >= 0.74:
+                        is_occ = True
+                    elif side_ear_px >= 45 and ear_f >= 0.16 and occ_pred[k] < 0.64:
                         is_occ = False
-                    elif side_ear_px < 35 and max(hair_hat_n, hair_hat_h) >= 0.42 and occ_pred[k] >= 0.38:
+                    elif side_ear_px < 40 and (max(hair_hat_n, hair_hat_h) >= 0.34 or ear_f < 0.05) and occ_pred[k] >= 0.38:
                         is_occ = True
                     else:
-                        is_occ = bool(h_pt.occluded or (occ_pred[k] >= 0.66 and ear_f < 0.08))
+                        is_occ = bool(h_pt.occluded or (occ_pred[k] >= 0.54 and ear_f < 0.10))
 
         dx_p = px - h_pt.x
         dy_p = py - h_pt.y
         dist = float(np.hypot(dx_p, dy_p))
 
-        if pid in ("gonion_r", "gonion_l") and cf >= 0.72 and dist > 0.24 * ipd:
-            # Conservative corridor outlier rescue for bigonial jaw corners trapped >24% IPD off mandibular corner
+        if pid in ("gonion_r", "gonion_l") and cf >= 0.78 and dist > 0.25 * ipd:
+            # Conservative corridor outlier rescue for bigonial jaw corners trapped >25% IPD off mandibular corner
             max_shift = 0.42 * ipd
             if dist > max_shift:
                 sc = max_shift / dist
@@ -842,21 +852,18 @@ def maybe_refine_frontal_landmarks(
             new_pts[pid] = LandmarkPoint(
                 id=pid, label=label, x=round(fx, 2), y=round(fy, 2), group=group, occluded=bool(is_occ)
             )
-        elif pid in ("ear_outer_r", "ear_outer_l") and (not is_occ) and cf >= 0.24 and dist > 0.28 * ipd:
-            # Rescue bystander/background ear jumps (>28% IPD away from neural ear helix) while keeping clean CLS_EAR helices untouched
-            near_crop = (h_pt.x < 0.03 * w_img) or (h_pt.x > 0.97 * w_img)
-            ix_eh = int(np.clip(round(h_pt.x), 4, max(4, w_img - 5)))
-            iy_eh = int(np.clip(round(h_pt.y), 4, max(4, h_img - 5)))
-            h_on_clean_ear = float(ear_mask_all[iy_eh - 4 : iy_eh + 5, ix_eh - 4 : ix_eh + 5].mean()) >= 0.18
-            if (not near_crop) and (not h_on_clean_ear):
-                fx = 0.75 * px + 0.25 * h_pt.x
-                fy = 0.75 * py + 0.25 * h_pt.y
+        elif pid in ("ear_outer_r", "ear_outer_l") and (not is_occ) and cf >= 0.44 and dist > 0.26 * ipd:
+            # Rescue bystander jumps, earlobe drops, or BiSeNet under-segmented outer helices (>26% IPD from neural helix)
+            near_crop = (h_pt.x < 0.02 * w_img) or (h_pt.x > 0.98 * w_img)
+            if not near_crop:
+                fx = 0.72 * px + 0.28 * h_pt.x
+                fy = 0.72 * py + 0.28 * h_pt.y
                 new_pts[pid] = LandmarkPoint(
                     id=pid, label=label, x=round(fx, 2), y=round(fy, 2), group=group, occluded=bool(is_occ)
                 )
             else:
                 new_pts[pid] = h_pt.model_copy(update={"occluded": bool(is_occ)})
-        elif pid in ("trichion", "zygo_r", "zygo_l", "temp_r", "temp_l") and cf >= 0.80 and dist > 0.38 * ipd:
+        elif pid in ("trichion", "zygo_r", "zygo_l", "temp_r", "temp_l") and cf >= 0.82 and dist > 0.38 * ipd:
             fx = 0.60 * px + 0.40 * h_pt.x
             fy = 0.60 * py + 0.40 * h_pt.y
             new_pts[pid] = LandmarkPoint(

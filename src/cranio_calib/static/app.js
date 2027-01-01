@@ -37,17 +37,26 @@ async function initStatus() {
     const data = await res.json();
     const mpOk = data.models.find((m) => m.key === "face_landmarker")?.cached;
     const biOk = data.models.find((m) => m.key === "bisenet_onnx")?.cached;
+    const pcOk = data.models.find((m) => m.key === "profile_ceph_onnx")?.cached;
+    const fbOk = data.models.find((m) => m.key === "frontal_boundary_onnx")?.cached;
     const vlmOk = data.mlx_vlm_available;
     el("modelStatusBadge").textContent =
-      `MediaPipe ${mpOk ? "✓" : "…"} · BiSeNet ${biOk ? "✓" : "…"} · MLX-VLM ${vlmOk ? "Ready" : "Optional"}`;
+      `MediaPipe ${mpOk ? "✓" : "…"} · BiSeNet ${biOk ? "✓" : "…"} · Profile DSNT ${pcOk ? "✓" : "–"} · Frontal DSNT ${fbOk ? "✓" : "–"} · MLX-VLM ${vlmOk ? "Ready" : "Optional"}`;
+    if (el("backendSelect") && data.landmark_backend) {
+      el("backendSelect").value = data.landmark_backend;
+    }
 
     const sel = el("rubricSelect");
+    const prevRubric = sel.value;
     sel.innerHTML = "";
     for (const r of data.rubrics) {
       const opt = document.createElement("option");
       opt.value = r.id;
       opt.textContent = `${r.name} (${r.num_metrics} metrics)`;
       sel.appendChild(opt);
+    }
+    if (prevRubric && Array.from(sel.options).some((o) => o.value === prevRubric)) {
+      sel.value = prevRubric;
     }
     el("btnRunVlm").disabled = !vlmOk || !state.session;
   } catch (err) {
@@ -565,14 +574,38 @@ el("rubricSelect").addEventListener("change", async () => {
   if (state.session) await recomputeFromLandmarks();
 });
 
+if (el("backendSelect")) {
+  el("backendSelect").addEventListener("change", async () => {
+    const mode = el("backendSelect").value || "hybrid";
+    try {
+      const res = await fetch("/api/landmark-backend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ backend: mode }),
+      });
+      if (!res.ok) throw new Error((await res.json()).detail || "Failed to switch landmark backend");
+      await initStatus();
+      if (state.session) {
+        showBanner(`Landmark backend set to '${mode}'. Re-run analysis or click Load IRB-Safe Demo Subject to extract landmarks with '${mode}'.`);
+      } else {
+        showBanner("");
+      }
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  });
+}
+
 el("btnLoadDemo").addEventListener("click", async () => {
   el("btnLoadDemo").disabled = true;
-  showBanner("Running local MediaPipe + BiSeNet CV analysis on IRB-safe demo subject…");
+  const backend = el("backendSelect") ? el("backendSelect").value : "hybrid";
+  showBanner(`Running local CV analysis (${backend} backend) on IRB-safe demo subject…`);
   try {
     const rubricId = el("rubricSelect").value || "calibrated_96_male";
-    const res = await fetch(`/api/analyze-demo?rubric_id=${encodeURIComponent(rubricId)}`, {
-      method: "POST",
-    });
+    const res = await fetch(
+      `/api/analyze-demo?rubric_id=${encodeURIComponent(rubricId)}&landmark_backend=${encodeURIComponent(backend)}`,
+      { method: "POST" }
+    );
     if (!res.ok) throw new Error((await res.json()).detail || "Demo failed");
     const payload = await res.json();
     await applySessionPayload(payload, false);
@@ -609,6 +642,9 @@ el("analyzeForm").addEventListener("submit", async (ev) => {
     if (sideFile) fd.append("side", sideFile);
     fd.append("rubric_id", el("rubricSelect").value || "calibrated_96_male");
     fd.append("custom_rubric_yaml", state.customRubricYaml || "");
+    if (el("backendSelect")) {
+      fd.append("landmark_backend", el("backendSelect").value || "hybrid");
+    }
 
     const res = await fetch("/api/analyze", { method: "POST", body: fd });
     if (!res.ok) throw new Error((await res.json()).detail || "Analysis failed");

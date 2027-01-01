@@ -18,7 +18,13 @@ import yaml
 
 from cranio_calib.auto_grader import auto_grade_from_vision
 from cranio_calib.local_vlm import is_mlx_vlm_available, run_local_mlx_vlm_grading
-from cranio_calib.models import DEFAULT_LOCAL_VLM_REPO, get_models_status
+from cranio_calib.models import (
+    DEFAULT_LOCAL_VLM_REPO,
+    VALID_LANDMARK_BACKENDS,
+    get_landmark_backend,
+    get_models_status,
+    set_landmark_backend,
+)
 from cranio_calib.prompt_packet import build_grounded_prompt_packet
 from cranio_calib.rubric import RubricConfig, list_builtin_rubrics, load_rubric
 from cranio_calib.scoring import (
@@ -90,6 +96,7 @@ def _build_session_payload(
     )
 
     payload: dict[str, Any] = {
+        "landmark_backend": get_landmark_backend(),
         "rubric": {
             "id": rubric.id,
             "name": rubric.name,
@@ -145,6 +152,10 @@ class LocalVLMRequest(BaseModel):
     vlm_model: str = DEFAULT_LOCAL_VLM_REPO
 
 
+class LandmarkBackendRequest(BaseModel):
+    backend: str
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="CranioCalib Local Research Studio",
@@ -170,11 +181,21 @@ def create_app() -> FastAPI:
         demo_ready = (SAMPLES_DIR / "demo_front.jpg").exists()
         return {
             "models": [m.model_dump() for m in get_models_status()],
+            "landmark_backend": get_landmark_backend(),
+            "valid_landmark_backends": list(VALID_LANDMARK_BACKENDS),
             "mlx_vlm_available": is_mlx_vlm_available(),
             "default_vlm_repo": DEFAULT_LOCAL_VLM_REPO,
             "rubrics": list_builtin_rubrics(),
             "demo_available": demo_ready,
         }
+
+    @app.post("/api/landmark-backend")
+    def api_set_landmark_backend(req: LandmarkBackendRequest) -> dict[str, Any]:
+        try:
+            set_landmark_backend(req.backend)
+            return api_status()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/analyze")
     async def api_analyze(
@@ -182,8 +203,11 @@ def create_app() -> FastAPI:
         side: UploadFile | None = File(default=None),
         rubric_id: str = Form(default="calibrated_96_male"),
         custom_rubric_yaml: str = Form(default=""),
+        landmark_backend: str = Form(default=""),
     ) -> dict[str, Any]:
         try:
+            if landmark_backend.strip():
+                set_landmark_backend(landmark_backend)
             cfg = _resolve_rubric(rubric_id, custom_rubric_yaml or None)
             front_bytes = await front.read()
             front_bgr = load_bgr_image(front_bytes)
@@ -203,11 +227,17 @@ def create_app() -> FastAPI:
     def api_analyze_demo(
         rubric_id: str = "calibrated_96_male",
         include_side: bool = True,
+        landmark_backend: str | None = None,
     ) -> dict[str, Any]:
         front_path = SAMPLES_DIR / "demo_front.jpg"
         side_path = SAMPLES_DIR / "demo_side.jpg"
         if not front_path.exists():
             raise HTTPException(status_code=404, detail="Demo sample front image not found in samples/")
+        try:
+            if landmark_backend and landmark_backend.strip():
+                set_landmark_backend(landmark_backend)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         cfg = _resolve_rubric(rubric_id)
         front_bgr = load_bgr_image(front_path)
         side_bgr = load_bgr_image(side_path) if (include_side and side_path.exists()) else None

@@ -251,7 +251,7 @@ def audit_ai(
 
 @app.command()
 def models(
-    download_cv: Annotated[bool, typer.Option("--download-cv", help="Ensure MediaPipe & BiSeNet ONNX models are downloaded")] = False,
+    download_cv: Annotated[bool, typer.Option("--download-cv", help="Ensure MediaPipe, BiSeNet & Dual 384px DSNT ONNX models are downloaded")] = False,
 ) -> None:
     """Check local CV and optional Apple MLX VLM model status."""
     if download_cv:

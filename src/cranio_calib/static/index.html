@@ -12,7 +12,7 @@
       <div class="brand-mark">CC</div>
       <div>
         <h1>CranioCalib Studio</h1>
-        <p class="subtitle">Local CV Anthropometry (MediaPipe 478+Iris · BiSeNet 19-Class) &amp; Monotonic 96-Metric Calibration</p>
+        <p class="subtitle">Local CV Anthropometry (MediaPipe 478+Iris · BiSeNet 19-Class · Dual 384px DSNT ONNX) &amp; Monotonic 96-Metric Calibration</p>
       </div>
     </div>
     <div class="topbar-actions">
@@ -36,6 +36,14 @@
       <label class="file-field">
         <span class="field-label">Rubric Norm Profile</span>
         <select id="rubricSelect"></select>
+      </label>
+      <label class="file-field compact">
+        <span class="field-label">Landmark Backend</span>
+        <select id="backendSelect" title="Select landmark refinement mode (Confidence-gated Hybrid ONNX+CV, pure Heuristic CV, or raw Neural ONNX)">
+          <option value="hybrid">Hybrid (ONNX + CV)</option>
+          <option value="heuristic">Heuristic CV</option>
+          <option value="neural">Neural ONNX</option>
+        </select>
       </label>
       <label class="file-field compact">
         <span class="field-label">Custom YAML/JSON</span>

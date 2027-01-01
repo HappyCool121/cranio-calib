@@ -184,7 +184,7 @@ def evaluate_gold_side(
             }
             r_hy = {
                 **rec,
-                "id": f"{sid} HYBRID_V1 (NME {e_hy:.2f}%)",
+                "id": f"{sid} HYBRID (NME {e_hy:.2f}%)",
                 "landmarks": {k: v.model_dump() for k, v in saved_preds[sid]["hybrid"].points.items()},
             }
             strip = np.hstack(

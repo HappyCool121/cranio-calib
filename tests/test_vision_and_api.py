@@ -165,11 +165,24 @@ def test_fastapi_web_studio_endpoints() -> None:
     st_json = r_status.json()
     assert st_json["demo_available"] is True
     assert len(st_json["rubrics"]) >= 2
+    assert st_json["landmark_backend"] in ("hybrid", "heuristic", "neural")
+    assert set(st_json["valid_landmark_backends"]) == {"heuristic", "hybrid", "neural"}
+
+    # Test /api/landmark-backend switching and validation
+    r_bad_be = client.post("/api/landmark-backend", json={"backend": "invalid_mode"})
+    assert r_bad_be.status_code == 400
+    r_heur_be = client.post("/api/landmark-backend", json={"backend": "heuristic"})
+    assert r_heur_be.status_code == 200
+    assert r_heur_be.json()["landmark_backend"] == "heuristic"
+    r_hyb_be = client.post("/api/landmark-backend", json={"backend": "hybrid"})
+    assert r_hyb_be.status_code == 200
+    assert r_hyb_be.json()["landmark_backend"] == "hybrid"
 
     # Test demo analysis
-    r_demo = client.post("/api/analyze-demo?rubric_id=calibrated_96_male")
+    r_demo = client.post("/api/analyze-demo?rubric_id=calibrated_96_male&landmark_backend=hybrid")
     assert r_demo.status_code == 200
     payload = r_demo.json()
+    assert payload["landmark_backend"] == "hybrid"
     orig_score = payload["report"]["true_score_4dp"]
     assert 3.0 < orig_score < 9.5
     assert len(payload["report"]["ratings"]) == 96

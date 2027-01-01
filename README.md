@@ -2,7 +2,7 @@
 
 **CranioCalib** is a local-first computer-vision and quantitative scoring workbench built to complement [`docs/calibrated_facial_analysis_prompt.md`](docs/calibrated_facial_analysis_prompt.md) for URECA student-led craniofacial research.
 
-General-purpose Vision-Language Models (VLMs) tokenize photographs into coarse image patches without regressing pixel-accurate coordinates, physical iris scale, or 3D head pose—causing geometric hallucination, halo/horn generalization, and arithmetic drift across multi-pillar rubrics. **CranioCalib** decouples objective geometry from subjective soft-tissue morphology using two lightweight local CV models (`~54 MB` total, `<350 ms` on Apple Silicon) plus an optional offline Apple MLX VLM (`~1.9 GB` 4-bit) and a deterministic 4-decimal monotonic calculator.
+General-purpose Vision-Language Models (VLMs) tokenize photographs into coarse image patches without regressing pixel-accurate coordinates, physical iris scale, or 3D head pose—causing geometric hallucination, halo/horn generalization, and arithmetic drift across multi-pillar rubrics. **CranioCalib** decouples objective geometry from subjective soft-tissue morphology using four lightweight local CV models (`~62.8 MB` total, `~115 ms` combined CPU inference on Apple Silicon) plus an optional offline Apple MLX VLM (`~1.9 GB` 4-bit) and a deterministic 4-decimal monotonic calculator.
 
 ---
 
@@ -14,9 +14,12 @@ General-purpose Vision-Language Models (VLMs) tokenize photographs into coarse i
 2. **BiSeNet ResNet-18 CelebAMask-HQ (`bisenet_resnet18.onnx`, `50.7 MB` via ONNX Runtime)**
    - Segments **19 semantic classes** (`skin`, `hair`, `hat`, `neck`, `l_ear`, `r_ear`, `nose`, `u_lip`, `l_lip`, `l_brow`, `r_brow`, `l_eye`, `r_eye`, `eyeglass`, `cloth`).
    - Solves true photogrammetric outer-silhouette landmarks without MediaPipe's inward Procrustes template bias: **15-ray central forehead `trichion` (hairline)** resilient to stray curls, **true upper-midface malar apex height (`Cheekbone Setness`)**, **anatomical gonial corners (`Bigonial Width`)** with anti-bloating soft-tissue jowl discounting, **bare upper-cervical `Neck Width`** above open V-collars, **automatic Rule 4 occlusion detection**, **sub-pixel chromaticity-weighted CIELAB lateral cephalometric contour tracing** (eliminating CNN stride bridging across `Nasion` & `Subnasale` concavities, strictly bounding `Porion`/`Articulare`/`Gonion` inside anatomical ear & posterior-ramus corridors, and fusing Jarabak posterior-to-anterior ramus height), and **sclera-white-balanced CIELAB dermal/iris/spot colorimetry**.
-3. **Optional 100% Offline Apple Silicon VLM (`mlx-vlm`, default `mlx-community/Qwen2.5-VL-3B-Instruct-4bit`)**
+3. **Dual 384×384 DSNT Cephalometric & Frontal Boundary ONNX Refiners (`profile_ceph_v2.onnx` `4.24 MB` + `frontal_boundary_v2.onnx` `4.25 MB`, auto-cached from [`HappyCool121/cranio-calib-onnx`](https://huggingface.co/HappyCool121/cranio-calib-onnx))**
+   - Trained iteratively on `452` visually audited multi-ethnic open-dataset portraits (`FairFace 1.25`, `CelebAMask-HQ` 19-class human polygons, `HeadPose`) using `MobileNetV3-Small + Lite-FPN + 96×96 Differentiable Spatial-to-Numerical Transform (DSNT)` + calibrated `Rule 4` anatomical occlusion heads.
+   - Confidence-gated **`hybrid` mode** (default; switchable live between `Hybrid (ONNX + CV)`, `Heuristic CV`, and `Neural ONNX` in Web Studio or via `CRANIO_CALIB_LANDMARK_BACKEND`) reduces Frozen Gold lateral side-profile `NME` by `-19.00%` (`gonion_side` `-38.73%`), cuts frontal `Neck Width %` MAE by `-74.82%`, boosts `Rule 4` Occlusion F1 to `0.869` (`92.9%` recall), and preserves `0.000` drift on internal `11.85 mm` iris calibration points.
+4. **Optional 100% Offline Apple Silicon VLM (`mlx-vlm`, default `mlx-community/Qwen2.5-VL-3B-Instruct-4bit`)**
    - Grades unlocked soft-tissue and morphological sub-metrics (`ANGU`, dermal texture, deep-set eye contour) completely offline on Apple Silicon Metal—keeping human-face images 100% local for IRB/privacy compliance while locking exact CV geometric tiers.
-4. **Deterministic Monotonic Step 1–5 Engine & External AI Auditor**
+5. **Deterministic Monotonic Step 1–5 Engine & External AI Auditor**
    - Executes exact 4-decimal intermediate math (`HARM`, `MISC 1A–1G`, `ANGU`, `DIMO`), continuous rational penalty factors `pf_i = 8.2500 / (clamp(S_i, 2.5, 8.0) + 0.2500)`, post-penalty weight normalization, `TRUE_SCORE`, and Section 4 population rarity mapping.
    - Generates a **Geometry-Grounded Prompt Packet** for external AI models and audits pasted AI responses to catch tier-point mismatches, arithmetic drift, and geometric hallucinations.
 
@@ -33,7 +36,7 @@ uv sync
 # 2. (Optional) Enable 100% offline Apple Silicon MLX VLM (~1.9 GB 4-bit weights downloaded on first VLM run)
 uv sync --extra vlm
 
-# 3. Verify local CV model cache (~54 MB auto-cached in ~/.cache/cranio-calib/models/)
+# 3. Verify local CV model cache (~62.8 MB auto-cached in ~/.cache/cranio-calib/models/)
 uv run cranio-calib models --download-cv
 ```
 
