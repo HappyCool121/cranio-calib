@@ -11,17 +11,19 @@ import httpx
 import onnxruntime as ort
 from pydantic import BaseModel
 
+CRANIO_CALIB_HF_ONNX_REPO = "HappyCool121/cranio-calib-onnx"
+
 FACE_LANDMARKER_URLS = [
+    f"https://huggingface.co/{CRANIO_CALIB_HF_ONNX_REPO}/resolve/main/face_landmarker.task",
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
 ]
 
 BISENET_ONNX_URLS = [
+    f"https://huggingface.co/{CRANIO_CALIB_HF_ONNX_REPO}/resolve/main/bisenet_resnet18.onnx",
     "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.onnx",
     "https://huggingface.co/PayamFard123/dermaintel-face-parsing/resolve/main/resnet18.onnx",
 ]
-
-CRANIO_CALIB_HF_ONNX_REPO = "HappyCool121/cranio-calib-onnx"
 
 PROFILE_CEPH_V2_ONNX_URLS = [
     f"https://huggingface.co/{CRANIO_CALIB_HF_ONNX_REPO}/resolve/main/profile_ceph_v2.onnx",
@@ -215,55 +217,59 @@ def get_models_status(vlm_repo: str = DEFAULT_LOCAL_VLM_REPO) -> list[ModelAsset
     return [
         ModelAssetStatus(
             key="face_landmarker",
-            name="MediaPipe Face Landmarker (478 3D + 10 Iris + 52 Blendshapes)",
+            name="[REQUIRED] MediaPipe Face Landmarker (478 3D + 10 Iris + 52 Blendshapes)",
             kind="cv_landmarks",
             cached=mp_cached,
             path=str(mp_path) if mp_cached else None,
-            size_mb=round(mp_path.stat().st_size / (1024 * 1024), 2) if mp_cached else 3.6,
+            size_mb=round(mp_path.stat().st_size / (1024 * 1024), 2) if mp_cached else 3.58,
             runtime_ready=mp_cached,
-            detail="Float16 task bundle for sub-pixel iris calibration, 3D head pose, and frontal landmarks",
+            detail=(
+                f"Float16 task bundle ({CRANIO_CALIB_HF_ONNX_REPO}/face_landmarker.task) for 11.85 mm iris calibration, 3D head pose, and internal facial landmarks"
+            ),
         ),
         ModelAssetStatus(
             key="bisenet_onnx",
-            name="BiSeNet ResNet-18 CelebAMask-HQ (19-Class Semantic Face/Hair/Neck/Ear Parser)",
+            name="[REQUIRED] BiSeNet ResNet-18 CelebAMask-HQ (19-Class Semantic Face/Hair/Neck/Ear Parser)",
             kind="cv_segmentation",
             cached=bi_cached,
             path=str(bi_path) if bi_cached else None,
-            size_mb=round(bi_path.stat().st_size / (1024 * 1024), 2) if bi_cached else 48.9,
+            size_mb=round(bi_path.stat().st_size / (1024 * 1024), 2) if bi_cached else 50.74,
             runtime_ready=bi_cached,
-            detail=f"ONNX Runtime ({preferred_provider}) for hairline/trichion, neck width, ears, lateral silhouette, and CIELAB skin masks",
+            detail=(
+                f"ONNX Runtime ({preferred_provider}, {CRANIO_CALIB_HF_ONNX_REPO}/bisenet_resnet18.onnx) for hairline/trichion, cervical neck cylinder, ears, lateral silhouette, and CIELAB skin masks"
+            ),
         ),
         ModelAssetStatus(
             key="profile_ceph_onnx",
-            name="Side-Profile 17-Point Cephalometric DSNT Landmarker (MobileNetV3-Small ONNX)",
+            name="[REQUIRED] Side-Profile 17-Point Cephalometric DSNT Landmarker v2 (MobileNetV3-Small ONNX)",
             kind="cv_landmarks_neural",
             cached=pc_cached,
             path=str(pc_path) if pc_cached else None,
-            size_mb=round(pc_path.stat().st_size / (1024 * 1024), 2) if pc_cached else None,
+            size_mb=round(pc_path.stat().st_size / (1024 * 1024), 2) if pc_cached else 4.24,
             runtime_ready=pc_cached,
             detail=(
-                f"Trained sub-pixel 17-pt + Rule-4 occlusion ONNX active (backend={active_backend})"
+                f"384px 17-pt + Rule-4 occlusion DSNT active ({CRANIO_CALIB_HF_ONNX_REPO}/profile_ceph_v2.onnx, backend={active_backend})"
                 if pc_cached
-                else f"Optional neural profile refiner not cached yet (backend={active_backend}; heuristic fallback active)"
+                else f"384px 17-pt DSNT will auto-download from {CRANIO_CALIB_HF_ONNX_REPO}/profile_ceph_v2.onnx (backend={active_backend})"
             ),
         ),
         ModelAssetStatus(
             key="frontal_boundary_onnx",
-            name="Frontal 22-Point Boundary Residual & Occlusion DSNT Landmarker (ONNX)",
+            name="[REQUIRED] Frontal 22-Point Boundary Residual & Occlusion DSNT Landmarker v2 (ONNX)",
             kind="cv_landmarks_neural",
             cached=fb_cached,
             path=str(fb_path) if fb_cached else None,
-            size_mb=round(fb_path.stat().st_size / (1024 * 1024), 2) if fb_cached else None,
+            size_mb=round(fb_path.stat().st_size / (1024 * 1024), 2) if fb_cached else 4.25,
             runtime_ready=fb_cached,
             detail=(
-                f"Trained 22-pt outer boundary residual + Rule-4 occlusion ONNX active (backend={active_backend})"
+                f"384px 22-pt prior-guided boundary + Rule-4 occlusion DSNT active ({CRANIO_CALIB_HF_ONNX_REPO}/frontal_boundary_v2.onnx, backend={active_backend})"
                 if fb_cached
-                else f"Optional neural frontal boundary refiner not cached yet (backend={active_backend}; heuristic fallback active)"
+                else f"384px 22-pt DSNT will auto-download from {CRANIO_CALIB_HF_ONNX_REPO}/frontal_boundary_v2.onnx (backend={active_backend})"
             ),
         ),
         ModelAssetStatus(
             key="local_mlx_vlm",
-            name=f"Apple MLX Local VLM ({vlm_repo})",
+            name=f"[OPTIONAL] Apple MLX Offline Soft-Tissue VLM ({vlm_repo})",
             kind="optional_local_vlm",
             cached=vlm_cached,
             path=vlm_dir,
